@@ -81,13 +81,18 @@ def run_edge_campaign(
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         results.extend(executor.map(run_job, jobs[1:]))
 
+    backend_info = (
+        aligner.describe_backend()
+        if hasattr(aligner, "describe_backend")
+        else {"type": aligner.name, "model": aligner.model}
+    )
     output_dir = targets_path.parent
     report = {
         "schema_name": "ja-media.forced-alignment.edge-campaign",
         "schema_version": "1.0.0",
         "slice": str(slice_path),
         "targets": str(targets_path),
-        "backend": {"type": aligner.name, "model": aligner.model},
+        "backend": backend_info,
         "client_concurrency": concurrency,
         "request_count": len(results),
         "window_sizes_s": list(window_sizes_s),

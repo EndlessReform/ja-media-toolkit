@@ -49,6 +49,36 @@ def test_counts_reversed_token_separately_from_cross_token_order() -> None:
     assert result["backward_token_count"] == 0
 
 
+def test_summarizes_non_qwen_tokens_without_distributions_or_confidence() -> None:
+    kept = TokenAlignment(
+        AlignmentToken("t1", "普通", "g1", 0),
+        2.0,
+        2.4,
+        confidence=None,
+        metadata={"cohere_subtokens": 2, "alignment_error": "dp_fallback"},
+    )
+    dropped = TokenAlignment(
+        AlignmentToken("t2", "荒", "g1", 1),
+        2.4,
+        2.4,
+        confidence=None,
+        metadata={
+            "cohere_subtokens": 0,
+            "cohere_dropped": True,
+            "alignment_error": "dp_fallback",
+        },
+    )
+
+    result = summarize_token_scores([kept, dropped], crop_duration_s=60.0)
+
+    assert result["min_endpoint_max_probability"] is None
+    assert result["token_confidence_min"] is None
+    assert result["min_edge_distance_s"] == 2.0
+    assert result["cohere_dropped_token_count"] == 1
+    assert result["cohere_dropped_tokens"] == ["荒"]
+    assert result["alignment_errors"] == ["dp_fallback"]
+
+
 def _row(probability, margin, entropy, edge):
     return {
         "max_probability": probability,

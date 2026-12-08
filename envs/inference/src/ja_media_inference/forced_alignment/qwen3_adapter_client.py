@@ -39,6 +39,24 @@ class Qwen3AdapterClient:
         self.base_url = base_url.rstrip("/")
         self._client = client or httpx.Client(timeout=timeout_s, trust_env=False)
 
+    def describe_backend(self) -> dict[str, str]:
+        """Inspect /healthz when available so reports record the actual served model."""
+
+        try:
+            response = self._client.get(f"{self.base_url}/healthz")
+            if response.status_code == 200:
+                payload = response.json()
+                upstream = str(payload.get("vllm_base_url") or "")
+                if upstream.startswith("local-cuda:"):
+                    return {
+                        "type": "http-adapter",
+                        "model": upstream.removeprefix("local-cuda:"),
+                        "base_url": self.base_url,
+                    }
+        except (httpx.HTTPError, ValueError):
+            pass
+        return {"type": self.name, "model": self.model, "base_url": self.base_url}
+
     def cache_audio(self, audio: Mapping[str, Any]) -> str:
         """Ensure one pinned canonical audio object is cached on the GPU host."""
 

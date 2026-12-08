@@ -27,6 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 import torch
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
+from span_mapping import map_chunks_to_tokens
+
 MODEL_ID = os.environ.get("COHERE_MODEL_ID", "CohereLabs/cohere-transcribe-2.0")
 
 
@@ -175,12 +177,18 @@ class CohereForcedAligner:
         self, *, audio_path: Path, tokens: list[AlignmentTokenRequest]
     ) -> tuple[list[TokenAlignmentResponse], dict[str, float | int]]:
         t0 = time.perf_counter()
-        # Tokenize each caller token independently so we know its exact CTC sub-token count.
-        per_token_counts: list[int] = []
-        for tok in tokens:
-            words, _labels, _repeats = self.processor._alignment_targets(tok.text, "ja")
-            per_token_counts.append(sum(1 for _w, wl in words if wl))
         full_text = "".join(tok.text for tok in tokens)
+        words, _labels, _repeats = self.processor._alignment_targets(full_text, "ja")
+        piece_offsets: list[tuple[int, int]] | None = None
+        try:
+            encoded = self.processor.tokenizer(
+                full_text, add_special_tokens=False, return_offsets_mapping=True
+            )
+            piece_offsets = [
+                (int(start), int(end)) for start, end in encoded["offset_mapping"]
+            ]
+        except (KeyError, NotImplementedError, TypeError, ValueError):
+            piece_offsets = None
 
         inputs = self.processor.apply_transcription_request(
             str(audio_path), language="ja"
@@ -213,27 +221,26 @@ class CohereForcedAligner:
         alignment_error = result.get("alignment_error")
         unaligned_count = len(result.get("unaligned_words", []))
 
-        # Map Cohere sub-token chunks back to caller tokens.
+        mapped = map_chunks_to_tokens(
+            token_texts=[tok.text for tok in tokens],
+            token_group_ids=[tok.group_id for tok in tokens],
+            words=words,
+            chunks=chunks,
+            piece_offsets=piece_offsets,
+        )
         responses: list[TokenAlignmentResponse] = []
-        cursor = 0
-        last_end = 0.0
-        for tok, count in zip(tokens, per_token_counts, strict=True):
-            tok_chunks = chunks[cursor : cursor + count] if count > 0 else []
-            cursor += count
-            if tok_chunks:
-                start_s = float(tok_chunks[0]["timestamp"][0])
-                end_s = float(tok_chunks[-1]["timestamp"][1])
-                last_end = end_s
-                meta: dict[str, Any] = {"cohere_subtokens": len(tok_chunks)}
-            else:
-                start_s = last_end
-                end_s = last_end
-                meta = {"cohere_subtokens": 0, "cohere_dropped": True}
+        for tok, timing in zip(tokens, mapped, strict=True):
+            meta: dict[str, Any] = {"cohere_subtokens": timing.cohere_subtokens}
+            if timing.cohere_dropped:
+                meta["cohere_dropped"] = True
             if alignment_error:
                 meta["alignment_error"] = alignment_error
             responses.append(
                 TokenAlignmentResponse(
-                    token_id=tok.id, start_s=start_s, end_s=end_s, metadata=meta
+                    token_id=tok.id,
+                    start_s=timing.start_s,
+                    end_s=timing.end_s,
+                    metadata=meta,
                 )
             )
 

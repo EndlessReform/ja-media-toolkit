@@ -160,7 +160,8 @@ def _project(
                 "status": local.status,
                 "token_count": local.metadata.get("token_count", 0),
                 "score_signals": summarize_token_scores(
-                    tokens_by_group[str(row["cue_id"])]
+                    tokens_by_group[str(row["cue_id"])],
+                    crop_duration_s=crop_end_s - crop_start_s,
                 ),
             }
         )
