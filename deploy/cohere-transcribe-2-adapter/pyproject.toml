@@ -1,0 +1,17 @@
+[project]
+name = "cohere-transcribe-2-adapter"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "boto3>=1.44.20",
+    "fastapi>=0.165.2",
+    "pydantic>=2.14.4",
+    "torchaudio>=2.11.1",
+    "transformers[audio,torch]",
+    "uvicorn>=0.56.0",
+]
+
+[tool.uv.sources]
+transformers = { git = "https://github.com/huggingface/transformers" }
