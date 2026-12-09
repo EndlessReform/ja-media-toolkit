@@ -27,6 +27,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 import torch
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
+from ctc_posteriors import (
+    TIMESTAMP_CLASSES,
+    TIMESTAMP_STEP_MS,
+    encode_rows_fp16_zlib,
+    extract_cohere_distributions,
+)
 from span_mapping import map_chunks_to_tokens
 
 MODEL_ID = os.environ.get("COHERE_MODEL_ID", "CohereLabs/cohere-transcribe-2.0")
@@ -87,6 +93,15 @@ class AlignmentResponse(_Contract):
     crop_end_s: float
     alignments: list[TokenAlignmentResponse]
     profile: dict[str, float | int] = Field(default_factory=dict)
+
+
+class AlignmentDistributionsResponse(AlignmentResponse):
+    model: str
+    prompt_layout: str = "cohere-ctc-posteriors-v1"
+    step_ms: float = TIMESTAMP_STEP_MS
+    num_classes: int = TIMESTAMP_CLASSES
+    shape: list[int]
+    rows_fp16_zlib_b64: str
 
 
 class HealthResponse(_Contract):
@@ -174,11 +189,15 @@ class CohereForcedAligner:
         self.model.eval()
 
     def align_tokens(
-        self, *, audio_path: Path, tokens: list[AlignmentTokenRequest]
-    ) -> tuple[list[TokenAlignmentResponse], dict[str, float | int]]:
+        self,
+        *,
+        audio_path: Path,
+        tokens: list[AlignmentTokenRequest],
+        include_distributions: bool = False,
+    ) -> tuple[list[TokenAlignmentResponse], dict[str, float | int], Any | None]:
         t0 = time.perf_counter()
         full_text = "".join(tok.text for tok in tokens)
-        words, _labels, _repeats = self.processor._alignment_targets(full_text, "ja")
+        words, labels, _repeats = self.processor._alignment_targets(full_text, "ja")
         piece_offsets: list[tuple[int, int]] | None = None
         try:
             encoded = self.processor.tokenizer(
@@ -244,6 +263,20 @@ class CohereForcedAligner:
                 )
             )
 
+        rows_fp16 = None
+        post_s = 0.0
+        if include_distributions:
+            post_t0 = time.perf_counter()
+            rows_fp16 = extract_cohere_distributions(
+                processor=self.processor,
+                alignment_logits=alignment_logits,
+                attention_mask=inputs["attention_mask"],
+                words=words,
+                labels=labels,
+                mapped_timings=mapped,
+            )
+            post_s = time.perf_counter() - post_t0
+
         profile: dict[str, float | int] = {
             "cohere_encoder_s": enc_s,
             "cohere_align_s": align_s,
@@ -251,7 +284,9 @@ class CohereForcedAligner:
             "cohere_chunks": len(chunks),
             "cohere_unaligned": unaligned_count,
         }
-        return responses, profile
+        if include_distributions:
+            profile["cohere_posteriors_s"] = post_s
+        return responses, profile, rows_fp16
 
 
 def create_configured_app() -> FastAPI:
@@ -296,7 +331,7 @@ def create_configured_app() -> FastAPI:
                 source, start_s=request.crop_start_s, end_s=request.crop_end_s
             ) as crop:
                 decode_s = time.perf_counter() - decode_t0
-                alignments, profile = aligner.align_tokens(
+                alignments, profile, _ = aligner.align_tokens(
                     audio_path=crop, tokens=request.tokens
                 )
         except FileNotFoundError as exc:
@@ -313,6 +348,41 @@ def create_configured_app() -> FastAPI:
                 **profile,
                 "adapter_before_response_s": time.perf_counter() - started,
             },
+        )
+
+    @app.post("/align/distributions", response_model=AlignmentDistributionsResponse)
+    def align_distributions(request: AlignmentRequest) -> AlignmentDistributionsResponse:
+        started = time.perf_counter()
+        try:
+            source = cache.resolve(request.audio_id)
+            decode_t0 = time.perf_counter()
+            with _decoded_crop(
+                source, start_s=request.crop_start_s, end_s=request.crop_end_s
+            ) as crop:
+                decode_s = time.perf_counter() - decode_t0
+                alignments, profile, rows_fp16 = aligner.align_tokens(
+                    audio_path=crop,
+                    tokens=request.tokens,
+                    include_distributions=True,
+                )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        assert rows_fp16 is not None
+        return AlignmentDistributionsResponse(
+            audio_id=request.audio_id,
+            crop_start_s=request.crop_start_s,
+            crop_end_s=request.crop_end_s,
+            alignments=alignments,
+            profile={
+                "adapter_decode_s": decode_s,
+                **profile,
+                "adapter_before_response_s": time.perf_counter() - started,
+            },
+            model=aligner.model_id,
+            shape=list(rows_fp16.shape),
+            rows_fp16_zlib_b64=encode_rows_fp16_zlib(rows_fp16),
         )
 
     return app

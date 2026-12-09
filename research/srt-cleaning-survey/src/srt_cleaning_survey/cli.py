@@ -210,6 +210,10 @@ def add_review_parser(
     review.add_argument("--episode", type=int, help="Episode to open first (default: 1)")
     review.add_argument("--audio", help="Manual local audio/media file for playback")
     review.add_argument(
+        "--alignment-case",
+        help="Prepared case.json or slice.json whose alignments should be reviewed.",
+    )
+    review.add_argument(
         "--audio-profile",
         default="portable-aac-v1",
         help="Derived audio profile to prefer (default: portable-aac-v1)",

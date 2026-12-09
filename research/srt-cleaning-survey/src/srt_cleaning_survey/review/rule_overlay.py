@@ -63,13 +63,21 @@ class RuleOverlayMixin:
         current = self.cue_index(source)
         for distance in range(1, len(source.cues) + 1):
             index = (current + delta * distance) % len(source.cues)
-            if cue_has_candidate_flags(source.cues[index]):
+            if cue_needs_review(source.cues[index]):
                 self.stop_playback()
                 self.cue_indices[source.subtitle_id] = index
                 self.ensure_cue_visible()
                 self.refresh_view()
                 return
-        self.notify("No flagged cues in this source")
+        self.notify("No cleaning or alignment flags in this source")
+
+
+def cue_needs_review(cue: ReviewCue) -> bool:
+    """Include failed alignment geometry in the existing flagged-cue walk."""
+
+    return (
+        cue.alignment is not None and cue.alignment.status != "aligned"
+    ) or cue_has_candidate_flags(cue)
 
 
 def render_cue_panel(
@@ -77,6 +85,7 @@ def render_cue_panel(
     *,
     playing: bool,
     rule_overlay: bool,
+    timing_mode: str = "aligned",
 ) -> Panel:
     """Render the standard cue comparison with an optional rule projection."""
 
@@ -84,13 +93,95 @@ def render_cue_panel(
         return Panel("No cue selected.", title="Original vs cleaned")
     original = cue.original
     decision = cue.decision
-    header = Text(
-        f"{original.index}  {format_clock(original.start_s)} -> "
+    uses_alignment = timing_mode == "aligned" and cue.alignment is not None
+    header = Text(f"{original.index}\n", style="bold cyan")
+    header.append(
+        f"Original subtitle borders: {format_clock(original.start_s)} -> "
         f"{format_clock(original.end_s)}",
-        style="bold cyan",
+        style="bold yellow" if timing_mode == "original" else "cyan",
     )
-    if playing:
-        header.append(" PLAY", style="bold orange3")
+    if timing_mode == "original":
+        header.append("  ACTIVE", style="bold yellow")
+        if playing:
+            header.append(" / PLAYING", style="bold orange3")
+    if cue.alignment is not None:
+        delta_start = cue.alignment.start_s - original.start_s
+        delta_end = cue.alignment.end_s - original.end_s
+        header.append(
+            f"\nForced-aligned borders: "
+            f"{format_clock(cue.alignment.start_s)} -> "
+            f"{format_clock(cue.alignment.end_s)}",
+            style="bold yellow" if uses_alignment else "yellow",
+        )
+        if uses_alignment:
+            header.append("  ACTIVE", style="bold yellow")
+            if playing:
+                header.append(" / PLAYING", style="bold orange3")
+        header.append(
+            f"\nMoved from original: start {_movement_phrase(delta_start)}; "
+            f"end {_movement_phrase(delta_end)}",
+            style="white",
+        )
+        scores = cue.alignment.score_signals or {}
+        reversed_count = int(scores.get("reversed_token_count", 0))
+        backward_count = int(scores.get("backward_token_count", 0))
+        if cue.alignment.status != "aligned":
+            warning = "The aligner returned text timestamps in a broken order."
+            if reversed_count or backward_count:
+                warning = (
+                    f"{_count_phrase(reversed_count, 'text piece')} "
+                    f"{_verb(reversed_count, 'ends', 'end')} before it starts; "
+                    f"{_count_phrase(backward_count, 'text piece')} "
+                    f"{_verb(backward_count, 'starts', 'start')} before the "
+                    "previous one."
+                )
+            header.append(
+                f"\nNEEDS TIMING REVIEW — {warning} "
+                "This is a timestamp-order warning, not a confidence result.",
+                style="bold red",
+            )
+        else:
+            header.append(
+                "\nTimestamp order looks consistent. This does not confirm that "
+                "the subtitle text is present in the audio.",
+                style="green",
+            )
+        if cue.alignment.window_index is not None:
+            window_description = {
+                "core": "main audio window",
+                "boundary": "second pass around a speech break",
+            }.get(cue.alignment.window_kind or "", "audio window")
+            header.append(
+                f"\nTiming source: {window_description} "
+                f"#{cue.alignment.window_index}; selected from "
+                f"{cue.alignment.candidate_count} candidate timings.",
+                style="magenta",
+            )
+        if scores:
+            header.append(
+                "\nExperimental model scores (not pass/fail): "
+                f"weakest chosen-time probability "
+                f"{scores['min_endpoint_max_probability']:.3f}; "
+                f"smallest lead over the next time "
+                f"{scores['min_top_two_probability_margin']:.3f}; "
+                f"widest uncertainty {scores['max_normalized_entropy']:.3f}; "
+                f"closest chosen time to an audio edge "
+                f"{scores['min_edge_distance_s']:.2f}s.",
+                style="dim cyan",
+            )
+            header.append(
+                f"\nAligner split: {cue.alignment.token_count} text pieces. "
+                f"Timestamp shape: {scores['zero_duration_token_count']} zero-length; "
+                f"{reversed_count} end-before-start; "
+                f"{scores['repeated_timestamp_count']} reused times; "
+                f"{backward_count} out-of-order starts.",
+                style="dim",
+            )
+    elif timing_mode == "aligned":
+        header.append(
+            "\nNot present in the materialized aligned subtitle.",
+            style="bold red",
+        )
     kind = decision.kind if decision else "missing"
     comparison = rule_comparison_diff(cue) if rule_overlay else colored_model_diff(cue)
     body = Group(
@@ -105,6 +196,22 @@ def render_cue_panel(
     )
     title = "Original vs cleaned — rule overlay" if rule_overlay else "Original vs cleaned"
     return Panel(body, title=title, expand=True)
+
+
+def _movement_phrase(delta_s: float) -> str:
+    if abs(delta_s) < 0.005:
+        return "unchanged"
+    direction = "later" if delta_s > 0 else "earlier"
+    return f"{abs(delta_s):.2f}s {direction}"
+
+
+def _count_phrase(count: int, singular: str) -> str:
+    suffix = "" if count == 1 else "s"
+    return f"{count} {singular}{suffix}"
+
+
+def _verb(count: int, singular: str, plural: str) -> str:
+    return singular if count == 1 else plural
 
 
 def rule_comparison_diff(cue: ReviewCue) -> Group:

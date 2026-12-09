@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ja_media_core.transcripts import SubtitleCue
 from ja_media_frontend.audio import MaterializedAudioPlayer
 from srt_cleaning_survey.review.audio import (
     ReviewAudio,
@@ -104,6 +105,7 @@ class SrtCleaningReviewInteractionMixin:
             return
         self.stop_playback()
         self.source_index = (self.source_index + delta) % len(sources)
+        self._load_episode_audio()
         self.ensure_cue_visible()
         self.refresh_view()
 
@@ -136,7 +138,7 @@ class SrtCleaningReviewInteractionMixin:
         self.stop_playback()
         self.anilist_id = anilist_id
         self.episode_number = episode
-        self.source_index = 0
+        self.source_index = self.workspace.preferred_source_index(anilist_id, episode)
         self.window_start_s = 0.0
         key = (anilist_id, episode)
         if sync_rail and key in self.workspace.episode_keys:
@@ -151,14 +153,15 @@ class SrtCleaningReviewInteractionMixin:
         self.refresh_view()
 
     def zoom_window(self, factor: float) -> None:
-        focus = self.current_cue.start_s if self.current_cue else self.window_start_s
+        current = self.current_timed_cue()
+        focus = current.start_s if current is not None else self.window_start_s
         self.window_s = max(5.0, min(self.timeline_end_s(), self.window_s * factor))
         self.window_start_s = focus - self.window_s / 2
         self.normalize_window()
         self.refresh_view()
 
     def ensure_cue_visible(self) -> None:
-        cue = self.current_cue
+        cue = self.current_timed_cue()
         if cue is None:
             return
         if cue.start_s < self.window_start_s:
@@ -175,7 +178,30 @@ class SrtCleaningReviewInteractionMixin:
 
     def timeline_end_s(self) -> float:
         source = self.source
-        return max(self.window_s, source.end_s if source is not None else 0.0)
+        return max(
+            self.window_s,
+            (
+                source.end_s_for_timing(use_alignment=self.timing_mode == "aligned")
+                if source is not None
+                else 0.0
+            ),
+        )
+
+    def current_timed_cue(self) -> SubtitleCue | None:
+        """Return the selected cue projected onto the active timing track."""
+
+        cue = self.current_cue
+        if cue is None:
+            return None
+        return cue.cue_for_timing(use_alignment=self.timing_mode == "aligned")
+
+    def action_toggle_timing(self) -> None:
+        """Switch F5 timeline and playback together between timing tracks."""
+
+        self.stop_playback()
+        self.timing_mode = "original" if self.timing_mode == "aligned" else "aligned"
+        self.ensure_cue_visible()
+        self.refresh_view()
 
     def toggle_playback(self) -> None:
         if self.is_playing():
@@ -187,10 +213,12 @@ class SrtCleaningReviewInteractionMixin:
             self._playback_status = "no audio loaded"
             self.refresh_view()
             return
-        cue = self.current_cue
+        cue = self.current_timed_cue()
         if cue is None:
+            self._playback_status = "cue is not in aligned subtitle"
+            self.refresh_view()
             return
-        start_s, duration_s = playback_range(cue.original)
+        start_s, duration_s = playback_range(cue)
         self._player.play(start_s, duration_s)
         self._playback_status = f"playing {format_clock(start_s)}"
         self._stop_playback_poll()
@@ -226,15 +254,33 @@ class SrtCleaningReviewInteractionMixin:
         )
 
     def _default_audio_loader(self, episode: int) -> ReviewAudio:
+        current_source = self.source
+        prepared_audio = (
+            current_source.alignment_audio_path if current_source is not None else None
+        ) or next(
+            (
+                source.alignment_audio_path
+                for source in self.episode_sources
+                if source.alignment_audio_path is not None
+            ),
+            None,
+        )
         return load_review_audio(
             anilist_id=self.anilist_id,
             episode_number=episode,
-            manual_audio=self.manual_audio,
+            manual_audio=self.manual_audio or prepared_audio,
             audio_profile=self.audio_profile,
+            manual_audio_status=(
+                "using manually assigned audio"
+                if self.manual_audio is not None
+                else "using prepared alignment audio"
+            ),
         )
 
     def _prefetch_neighbors(self) -> None:
-        if self.manual_audio is not None:
+        if self.manual_audio is not None or any(
+            source.alignment_audio_path is not None for source in self.episode_sources
+        ):
             return
         prefetch_neighbor_audio(
             anilist_id=self.anilist_id,

@@ -27,6 +27,8 @@ class MappedTokenTiming:
     end_s: float
     cohere_subtokens: int
     cohere_dropped: bool
+    first_chunk_index: int | None = None
+    last_chunk_index: int | None = None
 
 
 def map_chunks_to_tokens(
@@ -72,18 +74,18 @@ def map_chunks_to_tokens(
             "timeable full-text pieces"
         )
 
-    timed_spans: list[tuple[int, int, float, float]] = []
-    for word_index, chunk in zip(timeable_indices, chunks):
+    timed_spans: list[tuple[int, int, float, float, int]] = []
+    for chunk_index, (word_index, chunk) in enumerate(zip(timeable_indices, chunks)):
         start_char, end_char = _trim_whitespace_span(
             full_text, resolved_offsets[word_index]
         )
         if start_char < end_char:
             timestamp = chunk["timestamp"]
             timed_spans.append(
-                (start_char, end_char, float(timestamp[0]), float(timestamp[1]))
+                (start_char, end_char, float(timestamp[0]), float(timestamp[1]), chunk_index)
             )
 
-    raw_matches: list[tuple[float, float, int] | None] = []
+    raw_matches: list[tuple[float, float, int, int, int] | None] = []
     sweep = 0
     for span in token_spans:
         tok_start, tok_end = _trim_whitespace_span(full_text, span)
@@ -92,14 +94,16 @@ def map_chunks_to_tokens(
             continue
         while sweep < len(timed_spans) and timed_spans[sweep][1] <= tok_start:
             sweep += 1
-        matched: list[tuple[int, int, float, float]] = []
+        matched: list[tuple[int, int, float, float, int]] = []
         cursor = sweep
         while cursor < len(timed_spans) and timed_spans[cursor][0] < tok_end:
             if timed_spans[cursor][1] > tok_start:
                 matched.append(timed_spans[cursor])
             cursor += 1
         if matched:
-            raw_matches.append((matched[0][2], matched[-1][3], len(matched)))
+            raw_matches.append(
+                (matched[0][2], matched[-1][3], len(matched), matched[0][4], matched[-1][4])
+            )
         else:
             raw_matches.append(None)
 
@@ -163,7 +167,7 @@ def _locate_piece_spans(
 
 
 def _fill_dropped_timings(
-    raw_matches: Sequence[tuple[float, float, int] | None],
+    raw_matches: Sequence[tuple[float, float, int, int, int] | None],
     token_group_ids: Sequence[str],
 ) -> list[MappedTokenTiming]:
     """Fill dropped tokens without dragging a cue's start back to an earlier cue."""
@@ -194,7 +198,7 @@ def _fill_dropped_timings(
             last_group = group_id
             last_end_in_group = None
         if match is not None:
-            start_s, end_s, count = match
+            start_s, end_s, count, first_idx, last_idx = match
             last_end = end_s
             last_end_in_group = end_s
             mapped.append(
@@ -203,6 +207,8 @@ def _fill_dropped_timings(
                     end_s=end_s,
                     cohere_subtokens=count,
                     cohere_dropped=False,
+                    first_chunk_index=first_idx,
+                    last_chunk_index=last_idx,
                 )
             )
         else:
