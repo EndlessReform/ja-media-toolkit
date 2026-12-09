@@ -49,6 +49,11 @@ _EXPORT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
         "AsrTranscript",
         "asr_request_from_chunks",
     ),
+    "ass_filter": (
+        "AssFilterResult",
+        "AssStyleDecision",
+        "filter_ass_dialogue_styles",
+    ),
     "audio": (
         "InMemoryAudioChunk",
         "full_audio_chunk",
@@ -126,6 +131,15 @@ _EXPORT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
         "TimelineTrack",
         "reader_session_from_cues",
     ),
+    "subtitle_cleaning": (
+        "CANDIDATE_RULES",
+        "CleanedTextResult",
+        "SubtitleSpanCheck",
+        "check_subtitle_span",
+        "clean_subtitle_text",
+        "deduplicate_overlapping_cues",
+        "screen_subtitle_flags",
+    ),
     "subtitle_lid": (
         "SampledLanguageMetrics",
         "SubtitleLanguage",
@@ -148,12 +162,14 @@ _EXPORT_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "transcripts": (
         "SubtitleCue",
         "clean_ass_text",
+        "decode_subtitle_bytes",
         "format_srt",
         "format_srt_timestamp",
         "parse_ass",
         "parse_ass_timestamp",
         "parse_srt",
         "parse_srt_timestamp",
+        "parse_subtitle",
         "read_ass",
         "read_srt",
         "read_subtitle",

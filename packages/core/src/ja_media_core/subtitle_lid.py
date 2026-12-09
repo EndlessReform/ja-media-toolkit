@@ -64,15 +64,21 @@ class SubtitleLanguageIdConfig(BaseModel):
     obvious_max_foreign_script_ratio: float = Field(
         default=0.15, ge=0.0, le=1.0
     )
+    obvious_max_long_line_no_kana_ratio: float = Field(
+        default=0.20, ge=0.0, le=1.0
+    )
     strong_foreign_script_ratio: float = Field(default=0.50, ge=0.0, le=1.0)
 
-    japanese_lid_ratio: float = Field(default=0.60, ge=0.0, le=1.0)
+    japanese_lid_ratio: float = Field(default=0.80, ge=0.0, le=1.0)
     bilingual_lid_ratio: float = Field(default=0.15, ge=0.0, le=1.0)
     bilingual_japanese_script_ratio: float = Field(
         default=0.10, ge=0.0, le=1.0
     )
     bilingual_foreign_script_ratio: float = Field(
         default=0.10, ge=0.0, le=1.0
+    )
+    bilingual_long_line_no_kana_ratio: float = Field(
+        default=0.15, ge=0.0, le=1.0
     )
 
     @model_validator(mode="after")
@@ -193,6 +199,8 @@ def analyze_subtitle_language(
         and script.kana_ratio >= options.obvious_kana_ratio
         and script.foreign_script_ratio
         <= options.obvious_max_foreign_script_ratio
+        and script.long_line_no_kana_ratio
+        <= options.obvious_max_long_line_no_kana_ratio
     ):
         return SubtitleLanguageAnalysis(
             language=SubtitleLanguage.JAPANESE,
@@ -200,7 +208,8 @@ def analyze_subtitle_language(
                 "strong Japanese script profile "
                 f"(Japanese={script.japanese_script_ratio:.1%}, "
                 f"kana={script.kana_ratio:.1%}, "
-                f"foreign={script.foreign_script_ratio:.1%})"
+                f"foreign={script.foreign_script_ratio:.1%}, "
+                f"no_kana={script.long_line_no_kana_ratio:.1%})"
             ),
             script=script,
         )
@@ -241,8 +250,12 @@ def analyze_subtitle_language(
         sampled.japanese_ratio >= options.bilingual_lid_ratio
         and script.japanese_script_ratio
         >= options.bilingual_japanese_script_ratio
-        and script.foreign_script_ratio
-        >= options.bilingual_foreign_script_ratio
+        and (
+            script.foreign_script_ratio
+            >= options.bilingual_foreign_script_ratio
+            or script.long_line_no_kana_ratio
+            >= options.bilingual_long_line_no_kana_ratio
+        )
     ):
         language = SubtitleLanguage.BILINGUAL
     else:
