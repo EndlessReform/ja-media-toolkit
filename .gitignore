@@ -15,6 +15,7 @@ input
 output
 out
 .ja-media-runs/
+.distribution-review/
 envs/apple/config.local.toml
 envs/services/data
 *.jsonl.gz
