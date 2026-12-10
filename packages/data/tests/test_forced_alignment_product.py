@@ -226,3 +226,27 @@ def test_dagster_definitions_include_forced_alignments_assets() -> None:
     keys = {key.to_user_string() for key in defs.resolve_all_asset_keys()}
     assert "forced_alignment_episodes" in keys
     assert "forced_alignment_cues" in keys
+
+
+def test_rank_files_rejects_mismatched_episode_local_from_crc32_hash_collision() -> None:
+    from ja_media_data.products.forced_alignment.candidates import _rank_files
+
+    files = (
+        {
+            "subtitle_id": "sub-wrong",
+            "filename": "[Group] Show - 01 [E23AD666].srt",
+            "episode_local": 1,
+        },
+        {
+            "subtitle_id": "sub-right",
+            "filename": "[Group] Show - 23 [ABCD1234].ass",
+            "episode_local": 23,
+        },
+        {
+            "subtitle_id": "sub-unindexed",
+            "filename": "[Group] Show - 23.srt",
+            "episode_local": None,
+        },
+    )
+    ranked = _rank_files(files, episode_number=23)
+    assert [f["subtitle_id"] for f in ranked] == ["sub-unindexed", "sub-right"]

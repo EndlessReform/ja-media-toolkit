@@ -65,7 +65,17 @@ _LEADING_DOUBLE_ANGLE_RE = re.compile(r"^\s*≪+\s*")
 _TERMINAL_HORIZONTAL_BAR_RE = re.compile(r"[ \t　]*―+[ \t　]*$")
 _INTERNAL_SPEAKER_BOUNDARY_RE = re.compile(r"\S[\s\S]*≪\s*[（(]")
 _REPETITIVE_KANA_RE = re.compile(
-    r"(?:([ぁ-んァ-ヶー])\1{2,}|([ぁ-んァ-ヶー]{2})\2{2,})"
+    r"(?:([ぁ-んァ-ヶー])\1{2,}|([ぁ-んァ-ヶー]{2,4})\2{2,})"
+)
+# Spaced kana repeats catch panting/SFX cues ("ハァ ハァ…", "シャン シャン シャン")
+# without flagging normal dialogue stutters ("でも でも私は…") or cross-word
+# overlaps ("あいつ いつまで…") or mimetic words ("ウロウロ", "ドキドキ").
+_SPACED_REPETITIVE_KANA_RE = re.compile(
+    r"(?:"
+    r"(?:^|[\s　、。,.!?！？…⋯「『])([ぁ-んァ-ヶー]{2,4})(?:[\s　、。…⋯]+\1){2,}(?=$|[\s　、。,.!?！？…⋯」』ーっッ])"
+    r"|"
+    r"^([ぁ-んァ-ヶー]{2,4})[\s　、。…⋯]+\2[\s　、。,.!?！？…⋯]*$"
+    r")"
 )
 _SHORT_KANA_RE = re.compile(r"[ぁ-んァ-ヶー]{1,2}")
 _SCREENING_PUNCTUATION_RE = re.compile(r"[\s　、。,.!?！？…⋯〜～―—・･]+")
@@ -117,16 +127,13 @@ def clean_subtitle_text(
         rules.append(RULE_TRAILING_ARROW)
 
     enabled = frozenset(enabled_rules)
-    flags = screen_subtitle_flags(normalized)
+    initial_flags = screen_subtitle_flags(normalized)
 
     if RULE_PARATEXT in enabled and any(p.match(normalized) for p in _PARATEXT_RES):
-        return CleanedTextResult("", (*rules, RULE_PARATEXT), flags)
+        return CleanedTextResult("", (*rules, RULE_PARATEXT), initial_flags)
 
     if RULE_LANGUAGE_CAPTION in enabled and _LANGUAGE_CAPTION_RE.match(normalized):
-        return CleanedTextResult("", (*rules, RULE_LANGUAGE_CAPTION), flags)
-
-    if flags:
-        return CleanedTextResult(normalized, tuple(rules), flags)
+        return CleanedTextResult("", (*rules, RULE_LANGUAGE_CAPTION), initial_flags)
 
     parenthetical_rules = {RULE_READING_GLOSS, RULE_PARENTHETICAL} & enabled
     if parenthetical_rules:
@@ -163,10 +170,26 @@ def clean_subtitle_text(
         normalized = normalized.replace("･", "・")
         rules.append(RULE_MIDDLE_DOT)
 
-    if not _SPEECH_CHAR_RE.search(normalized):
-        return CleanedTextResult("", (*dict.fromkeys(rules), RULE_SYMBOL_ONLY), flags)
+    structural_flags = tuple(
+        flag
+        for flag in initial_flags
+        if flag
+        in (
+            FLAG_ANGLE_WRAPPED,
+            FLAG_INTERNAL_SPEAKER_BOUNDARY,
+            FLAG_WHOLE_CUE_QUOTE,
+        )
+    )
+    final_flags = tuple(
+        dict.fromkeys((*structural_flags, *screen_subtitle_flags(normalized)))
+    )
 
-    return CleanedTextResult(normalized, tuple(dict.fromkeys(rules)), flags)
+    if not _SPEECH_CHAR_RE.search(normalized):
+        return CleanedTextResult(
+            "", (*dict.fromkeys(rules), RULE_SYMBOL_ONLY), final_flags
+        )
+
+    return CleanedTextResult(normalized, tuple(dict.fromkeys(rules)), final_flags)
 
 
 def screen_subtitle_flags(text: str) -> tuple[str, ...]:
@@ -184,7 +207,9 @@ def screen_subtitle_flags(text: str) -> tuple[str, ...]:
     ) or (stripped.startswith('"') and stripped.endswith('"'))
     if len(stripped) >= 2 and whole_cue_quote:
         flags.append(FLAG_WHOLE_CUE_QUOTE)
-    if _REPETITIVE_KANA_RE.search(compact):
+    if _REPETITIVE_KANA_RE.search(compact) or _SPACED_REPETITIVE_KANA_RE.search(
+        stripped
+    ):
         flags.append(FLAG_REPETITIVE_KANA)
     if _SHORT_KANA_RE.fullmatch(compact):
         flags.append(FLAG_VERY_SHORT_KANA)

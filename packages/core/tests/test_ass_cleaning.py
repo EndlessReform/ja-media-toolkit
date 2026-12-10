@@ -178,3 +178,36 @@ def test_clean_subtitle_text_and_deduplicate_overlapping_cues() -> None:
     assert [c.index for c in merged] == [60, 62, 64]
     assert merged[0].start_s == 219.22 and merged[0].end_s == 221.43
     assert merged[2].start_s == 221.43 and merged[2].end_s == 222.76
+
+
+def test_clean_subtitle_text_strips_labels_on_flagged_cues_and_preserves_mimetics() -> None:
+    # Speaker & SFX parentheticals are stripped even when repetitive_kana triggers.
+    panting = clean_subtitle_text("（笹部）ハァ ハァ…")
+    assert panting.text == "ハァ ハァ…"
+    assert "repetitive_kana" in panting.flags
+
+    sfx_only = clean_subtitle_text("（ピピピピ…）")
+    assert sfx_only.text == ""
+
+    reading_gloss = clean_subtitle_text("精霊流しは20:00（フタマルマルマル）を予定")
+    assert reading_gloss.text == "精霊流しは20:00を予定"
+    assert "repetitive_kana" not in reading_gloss.flags
+
+    # 3+ spaced repeats and pure 2x spaced repeats are flagged.
+    assert "repetitive_kana" in clean_subtitle_text("シャン シャン シャン…").flags
+    assert "repetitive_kana" in clean_subtitle_text("はうっ はうっ はうっ はうっ…").flags
+    assert "repetitive_kana" in clean_subtitle_text("はぁ… はぁ").flags
+
+    # Real mimetic words and normal dialogue stutters are never flagged or altered.
+    for safe_line in (
+        "あそこでウロウロするな",
+        "ドキドキしてきた",
+        "ワクワクするね",
+        "いろいろあったんだよ",
+        "そろそろ行こうか",
+        "あいつ いつまで怒ってんだよ",
+        "でも でも私は見てらんないよ",
+    ):
+        res = clean_subtitle_text(safe_line)
+        assert res.text == safe_line
+        assert "repetitive_kana" not in res.flags

@@ -78,7 +78,7 @@ def select_best_candidate(
             return CandidateSelectionOutcome(None, "no_kitsunekko_match", 0)
         return CandidateSelectionOutcome(None, f"kitsunekko_http_{exc.status_code}", 0)
 
-    ranked = _rank_files(listing.files)[:max_candidates]
+    ranked = _rank_files(listing.files, episode_number=episode_number)[:max_candidates]
     if not ranked:
         return CandidateSelectionOutcome(None, "no_supported_subtitle_files", 0)
 
@@ -187,12 +187,30 @@ def prepare_subtitle_bytes(
     )
 
 
-def _rank_files(files: tuple[dict[str, Any], ...]) -> list[dict[str, Any]]:
+def _matches_episode_local(file: dict[str, Any], episode_number: int) -> bool:
+    """Guard against server-side PTN CRC32-hash mis-parses when ``episode_local`` is known."""
+
+    raw = file.get("episode_local")
+    if raw is None or isinstance(raw, bool):
+        return True
+    if isinstance(raw, int):
+        return raw == episode_number
+    if isinstance(raw, str) and raw.isdigit():
+        return int(raw) == episode_number
+    return True
+
+
+def _rank_files(
+    files: tuple[dict[str, Any], ...],
+    *,
+    episode_number: int | None = None,
+) -> list[dict[str, Any]]:
     supported = [
         f
         for f in files
         if Path(str(f.get("filename") or f.get("name") or "")).suffix.lower().lstrip(".")
         in _EXT_PRIORITY
+        and (episode_number is None or _matches_episode_local(f, episode_number))
     ]
     return sorted(
         supported,
