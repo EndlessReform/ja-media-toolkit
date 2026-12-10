@@ -135,6 +135,49 @@ class AtomicProductStore:
             target, bool(values), fingerprint, len(values), materialization_id
         )
 
+    def merge_tables(
+        self,
+        *,
+        target: str,
+        tables: Sequence[tuple[str, Sequence[str], Sequence[tuple[object, ...]]]],
+        key_columns: tuple[str, ...],
+        keys: Sequence[tuple[object, ...]],
+        fingerprint: str,
+        rows: int,
+        context: MaterializationContext,
+    ) -> ProductCommitResult:
+        """Atomically replace selected natural keys across multiple product tables."""
+
+        computed_at = datetime.now(UTC)
+        materialization_id = self._new_materialization_id(target)
+        predicate = " AND ".join(f"{column} = ?" for column in key_columns)
+        unique_keys = list(dict.fromkeys(keys))
+        self.connection.execute("BEGIN TRANSACTION")
+        try:
+            self._insert_materialization(
+                materialization_id,
+                target,
+                fingerprint,
+                computed_at,
+                context,
+                scope="items",
+            )
+            for table, columns, values in tables:
+                if unique_keys:
+                    self.connection.executemany(
+                        f"DELETE FROM {table} WHERE {predicate}", unique_keys
+                    )
+                augmented = [row + (computed_at, context.attempt_id) for row in values]
+                self._insert_many(table, (*columns, "computed_at", "run_id"), augmented)
+            self.connection.execute("COMMIT")
+        except Exception:
+            self.connection.execute("ROLLBACK")
+            raise
+        self._attach_snapshot(materialization_id)
+        return ProductCommitResult(
+            target, bool(rows), fingerprint, rows, materialization_id
+        )
+
     def _insert_materialization(
         self,
         materialization_id: str,

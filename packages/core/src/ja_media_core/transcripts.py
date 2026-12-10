@@ -382,16 +382,17 @@ def parse_subtitle(
     *,
     codec: str | None = None,
     source_path: str | Path | None = None,
+    strict_timing: bool = True,
 ) -> list[SubtitleCue]:
     """Parse SRT or ASS/SSA subtitle text using extension and codec metadata."""
 
     ext = Path(source_path).suffix.casefold().lstrip(".") if source_path else ""
     normalized_codec = (codec or "").strip().casefold()
     if ext == "srt":
-        return parse_srt(text, source_path=source_path)
+        return parse_srt(text, source_path=source_path, strict_timing=strict_timing)
     if ext in {"ass", "ssa"} or normalized_codec in {"ass", "ssa"}:
         return parse_ass(text, source_path=source_path)
-    return parse_srt(text, source_path=source_path)
+    return parse_srt(text, source_path=source_path, strict_timing=strict_timing)
 
 
 def read_subtitle(path: str | Path) -> list[SubtitleCue]:

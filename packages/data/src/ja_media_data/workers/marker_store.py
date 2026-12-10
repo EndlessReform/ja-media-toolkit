@@ -69,6 +69,18 @@ class MarkerStore:
             ContentType="application/json",
         )
 
+    def list_keys(self, subprefix: str = "") -> set[str]:
+        """List all existing marker keys under this store's staging prefix."""
+
+        clean = subprefix.strip("/")
+        full_prefix = f"{self.prefix}/{clean}/" if clean else f"{self.prefix}/"
+        paginator = self._client.get_paginator("list_objects_v2")
+        keys: set[str] = set()
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=full_prefix):
+            for item in page.get("Contents", ()):
+                keys.add(str(item["Key"]))
+        return keys
+
     def probe(self) -> None:
         """Prove bounded write/read/delete access under the doctor prefix."""
 

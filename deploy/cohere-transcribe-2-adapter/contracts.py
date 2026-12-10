@@ -16,7 +16,7 @@ class _Contract(BaseModel):
 class AudioCacheRequest(_Contract):
     object_bucket: str = Field(min_length=1)
     object_key: str = Field(min_length=1)
-    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     codec: str = Field(pattern=r"^[a-z0-9]{1,8}$")
 
 
@@ -24,6 +24,7 @@ class AudioCacheResponse(_Contract):
     audio_id: str
     cached: bool
     byte_count: int
+    duration_s: float | None = None
 
 
 class AlignmentTokenRequest(_Contract):

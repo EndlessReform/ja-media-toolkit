@@ -13,6 +13,7 @@ from ja_media_data.orchestration.dagster.assets import (
     episode_resolution,
 )
 from ja_media_data.orchestration.dagster.lid_asset import subtitle_lid
+from ja_media_data.orchestration.dagster.forced_alignment_asset import forced_alignments
 from ja_media_data.orchestration.dagster.audio_eligibility_asset import (
     capture_audio_eligibility,
 )
@@ -31,6 +32,7 @@ ASSETS = (
     accepted_bindings,
     canonical_inputs,
     subtitle_lid,
+    forced_alignments,
 )
 
 observe_campaign_inputs = dg.define_asset_job(
@@ -64,6 +66,19 @@ subtitle_lid_from_canonical = dg.define_asset_job(
     },
 )
 
+forced_alignments_from_canonical = dg.define_asset_job(
+    name="forced_alignments_from_canonical",
+    selection=dg.AssetSelection.assets(
+        "forced_alignment_episodes",
+        "forced_alignment_cues",
+    ).required_multi_asset_neighbors(),
+    executor_def=dg.in_process_executor,
+    tags={
+        "ja_media/campaign": "forced-alignment",
+        "ja_media/from": "canonical_episode_inputs",
+    },
+)
+
 
 def build_definitions(
     *,
@@ -79,6 +94,7 @@ def build_definitions(
             *(campaign.job for campaign in CAMPAIGNS),
             canonicalization_from_acceptance,
             subtitle_lid_from_canonical,
+            forced_alignments_from_canonical,
             resolution_canary_job,
         ),
         resources={

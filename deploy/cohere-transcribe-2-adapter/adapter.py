@@ -22,7 +22,7 @@ from fastapi import FastAPI, HTTPException
 import torch
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
-from audio_cache import AudioCache, decode_crop_file, decoded_crop
+from audio_cache import AudioCache, decode_crop_file, decoded_crop, probe_audio_duration_s
 from batching import (
     concat_alignment_logits,
     iter_chunk_slices,
@@ -253,13 +253,16 @@ def create_configured_app() -> FastAPI:
     @app.post("/audio/cache", response_model=AudioCacheResponse)
     def cache_audio(request: AudioCacheRequest) -> AudioCacheResponse:
         try:
-            path, already_cached = cache.ensure(request)
+            path, audio_id, already_cached = cache.ensure(request)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except (OSError, RuntimeError) as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return AudioCacheResponse(
-            audio_id=request.sha256, cached=already_cached, byte_count=path.stat().st_size
+            audio_id=audio_id,
+            cached=already_cached,
+            byte_count=path.stat().st_size,
+            duration_s=probe_audio_duration_s(path),
         )
 
     @app.post("/align", response_model=AlignmentResponse)

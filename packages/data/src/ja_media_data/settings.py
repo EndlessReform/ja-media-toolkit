@@ -75,6 +75,7 @@ class DagsterSettings(_Section):
 
 class ServicesSettings(_Section):
     root_url: str
+    cohere_adapter_url: str | None = None
 
 
 class AgentSettings(_Section):

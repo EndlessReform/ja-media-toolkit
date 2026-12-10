@@ -51,21 +51,30 @@ class AudioCache:
             ),
         )
 
-    def ensure(self, req: AudioCacheRequest) -> tuple[Path, bool]:
+    def ensure(self, req: AudioCacheRequest) -> tuple[Path, str, bool]:
         if req.object_bucket != self._bucket:
             raise ValueError(f"unexpected bucket: {req.object_bucket}")
         if self._prefix and not req.object_key.startswith(f"{self._prefix}/"):
             raise ValueError(f"object key outside prefix: {req.object_key}")
-        target = self.root / f"{req.sha256}.{req.codec}"
-        if target.is_file():
-            self._touch(target)
-            return target, True
-        tmp = self.root / f".{req.sha256}.{os.getpid()}.tmp"
+        if req.sha256 is not None:
+            target = self.root / f"{req.sha256}.{req.codec}"
+            if target.is_file():
+                self._touch(target)
+                return target, req.sha256, True
+        key_hash = hashlib.sha256(
+            f"{req.object_bucket}:{req.object_key}".encode("utf-8")
+        ).hexdigest()
+        tmp = self.root / f".{req.sha256 or key_hash}.{os.getpid()}.tmp"
         try:
             self._s3.download_file(self._bucket, req.object_key, str(tmp))
             digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
-            if digest != req.sha256:
+            if req.sha256 is not None and digest != req.sha256:
                 raise ValueError(f"sha256 mismatch: expected {req.sha256}, got {digest}")
+            target = self.root / f"{digest}.{req.codec}"
+            if target.is_file():
+                tmp.unlink(missing_ok=True)
+                self._touch(target)
+                return target, digest, True
             tmp.replace(target)
         except (BotoCoreError, ClientError) as exc:
             tmp.unlink(missing_ok=True)
@@ -75,7 +84,7 @@ class AudioCache:
             raise
         self._touch(target)
         self.evict_if_needed(protected={target})
-        return target, False
+        return target, digest, False
 
     def resolve(self, audio_id: str) -> Path:
         matches = sorted(self.root.glob(f"{audio_id}.*"))
@@ -125,6 +134,29 @@ class AudioCache:
             os.utime(path, None)
         except OSError:
             pass
+
+
+def probe_audio_duration_s(source: Path) -> float | None:
+    """Return audio duration in seconds via ffprobe, or None if unavailable."""
+
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        str(source),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        return None
+    try:
+        value = float(proc.stdout.strip())
+    except ValueError:
+        return None
+    return value if value > 0 else None
 
 
 def decode_crop_file(source: Path, *, start_s: float, end_s: float) -> Path:
