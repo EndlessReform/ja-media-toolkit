@@ -31,6 +31,17 @@ class AlignmentAdapterClient(Protocol):
         """Return aligned ``(start_s, end_s)`` for each cue in order."""
         ...
 
+    def align_crop(
+        self,
+        *,
+        audio_id: str,
+        crop_start_s: float,
+        crop_end_s: float,
+        cues: Sequence[PreparedCue],
+    ) -> list[tuple[float, float]]:
+        """Align cues within ``[crop_start_s, crop_end_s]`` and return episode-clock times."""
+        ...
+
 
 @dataclass(frozen=True)
 class ResidualSummary:
@@ -39,6 +50,7 @@ class ResidualSummary:
     local_mad_s: float
     local_inlier_ratio_1s: float
     median_offset_s: float
+    max_contiguous_outlier_run: int
     per_cue_residuals: tuple[float, ...]
 
 
@@ -69,17 +81,80 @@ def score_alignment_residuals(
         residuals.append(abs(delta - local_med))
         window_mads.append(statistics.median(abs(d - local_med) for d in win))
     local_mad_s = statistics.median(window_mads)
-    inliers = sum(
-        1
+    inlier_flags = [
+        (r <= 1.0 and w_mad <= 1.0)
         for r, w_mad in zip(residuals, window_mads, strict=True)
-        if r <= 1.0 and w_mad <= 1.0
-    )
+    ]
+    inliers = sum(inlier_flags)
+    max_run = 0
+    cur_run = 0
+    for r in residuals:
+        if r > 1.0:
+            cur_run += 1
+            if cur_run > max_run:
+                max_run = cur_run
+        else:
+            cur_run = 0
     return ResidualSummary(
         local_mad_s=round(local_mad_s, 4),
         local_inlier_ratio_1s=round(inliers / n, 4),
         median_offset_s=round(statistics.median(deltas), 4),
+        max_contiguous_outlier_run=max_run,
         per_cue_residuals=tuple(round(r, 4) for r in residuals),
     )
+
+
+def align_segmented_fallback(
+    *,
+    aligner: AlignmentAdapterClient,
+    audio_id: str,
+    audio_duration_s: float,
+    cues: Sequence[PreparedCue],
+    segment_span_s: float = 240.0,
+    context_cues: int = 8,
+    pad_s: float = 15.0,
+    offset_hint_s: float = 0.0,
+) -> list[tuple[float, float]]:
+    """Re-align cues in ~4-minute windows padded with overlapping context cues.
+
+    Including ``±context_cues`` neighboring cues on both sides of each core
+    group ensures every kept cue is an interior cue rather than a crop-edge cue,
+    preventing CTC from stretching or pulling boundary cues into uncaptioned
+    margin audio.
+    """
+
+    if not cues:
+        return []
+    n = len(cues)
+    group_ranges: list[tuple[int, int]] = []
+    start_idx = 0
+    group_start_s = cues[0].source_start_s
+    for idx in range(1, n):
+        if (cues[idx].source_start_s - group_start_s) >= segment_span_s:
+            group_ranges.append((start_idx, idx))
+            start_idx = idx
+            group_start_s = cues[idx].source_start_s
+    group_ranges.append((start_idx, n))
+
+    aligned: list[tuple[float, float]] = []
+    for core_lo, core_hi in group_ranges:
+        ctx_lo = max(0, core_lo - context_cues)
+        ctx_hi = min(n, core_hi + context_cues)
+        window_cues = cues[ctx_lo:ctx_hi]
+        est_start = window_cues[0].source_start_s + offset_hint_s
+        est_end = max(c.source_end_s for c in window_cues) + offset_hint_s
+        crop_start = max(0.0, min(audio_duration_s - 5.0, est_start - pad_s))
+        crop_end = min(audio_duration_s, max(crop_start + 5.0, est_end + pad_s))
+        window_aligned = aligner.align_crop(
+            audio_id=audio_id,
+            crop_start_s=crop_start,
+            crop_end_s=crop_end,
+            cues=window_cues,
+        )
+        keep_lo = core_lo - ctx_lo
+        keep_hi = keep_lo + (core_hi - core_lo)
+        aligned.extend(window_aligned[keep_lo:keep_hi])
+    return aligned
 
 
 class CohereHttpAdapterClient:
@@ -115,6 +190,21 @@ class CohereHttpAdapterClient:
         duration_s: float,
         cues: Sequence[PreparedCue],
     ) -> list[tuple[float, float]]:
+        return self.align_crop(
+            audio_id=audio_id,
+            crop_start_s=0.0,
+            crop_end_s=duration_s,
+            cues=cues,
+        )
+
+    def align_crop(
+        self,
+        *,
+        audio_id: str,
+        crop_start_s: float,
+        crop_end_s: float,
+        cues: Sequence[PreparedCue],
+    ) -> list[tuple[float, float]]:
         tokens = [
             {
                 "id": f"cue-{c.cue_index}",
@@ -129,11 +219,14 @@ class CohereHttpAdapterClient:
                 f"{self.base_url}/align",
                 json={
                     "audio_id": audio_id,
-                    "crop_start_s": 0.0,
-                    "crop_end_s": duration_s,
+                    "crop_start_s": crop_start_s,
+                    "crop_end_s": crop_end_s,
                     "tokens": tokens,
                 },
             )
             resp.raise_for_status()
             body = resp.json()
-        return [(float(a["start_s"]), float(a["end_s"])) for a in body["alignments"]]
+        return [
+            (crop_start_s + float(a["start_s"]), crop_start_s + float(a["end_s"]))
+            for a in body["alignments"]
+        ]

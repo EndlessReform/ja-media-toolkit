@@ -14,6 +14,7 @@ from ja_media_data.products.forced_alignment.client import (
     AlignmentAdapterClient,
     CohereHttpAdapterClient,
     ResidualSummary,
+    align_segmented_fallback,
     score_alignment_residuals,
 )
 from ja_media_data.products.forced_alignment.models import (
@@ -164,11 +165,39 @@ def _process_one(
             audio_duration_s=audio_duration_s,
         ), []
 
-    scores = score_alignment_residuals(
-        [c.source_start_s for c in cand.cues],
-        [a[0] for a in aligned],
-    )
-    accepted = scores.local_mad_s <= 0.50 and scores.local_inlier_ratio_1s >= 0.75
+    source_starts = [c.source_start_s for c in cand.cues]
+    scores = score_alignment_residuals(source_starts, [a[0] for a in aligned])
+    accepted = _is_accepted(scores)
+    reason = "ok"
+
+    if not accepted:
+        # Use a safe offset hint from Pass-1 only if Pass-1 wasn't a huge runaway
+        hint = scores.median_offset_s if abs(scores.median_offset_s) <= 120.0 else 0.0
+        try:
+            seg_aligned = align_segmented_fallback(
+                aligner=aligner,
+                audio_id=audio_sha256,
+                audio_duration_s=audio_duration_s,
+                cues=cand.cues,
+                offset_hint_s=hint,
+            )
+            seg_scores = score_alignment_residuals(source_starts, [a[0] for a in seg_aligned])
+            if (
+                seg_scores.local_inlier_ratio_1s > scores.local_inlier_ratio_1s
+                or (
+                    seg_scores.local_inlier_ratio_1s == scores.local_inlier_ratio_1s
+                    and seg_scores.local_mad_s < scores.local_mad_s
+                )
+            ):
+                aligned = seg_aligned
+                scores = seg_scores
+                accepted = _is_accepted(scores)
+                reason = "ok_segmented_fallback" if accepted else f"fallback_residual(mad={scores.local_mad_s:.2f}s,run={scores.max_contiguous_outlier_run})"
+            else:
+                reason = f"high_local_residual(mad={scores.local_mad_s:.2f}s,run={scores.max_contiguous_outlier_run})"
+        except Exception:  # noqa: BLE001
+            reason = f"high_local_residual(mad={scores.local_mad_s:.2f}s,run={scores.max_contiguous_outlier_run})"
+
     cue_rows = [
         ForcedAlignmentCueRow(
             canonical_id=source.canonical_id,
@@ -202,7 +231,7 @@ def _process_one(
         source_ext=cand.source_ext,
         candidate_rank=cand.candidate_rank,
         status="accepted" if accepted else "needs_fallback",
-        reason="ok" if accepted else f"high_local_residual(mad={scores.local_mad_s:.2f}s)",
+        reason=reason,
         local_mad_s=scores.local_mad_s,
         local_inlier_ratio_1s=scores.local_inlier_ratio_1s,
         median_offset_s=scores.median_offset_s,
@@ -216,6 +245,14 @@ def _process_one(
     )
     _save_marker(markers, marker_key, ep_row, cue_rows)
     return ep_row, cue_rows
+
+
+def _is_accepted(scores: ResidualSummary) -> bool:
+    return (
+        scores.local_mad_s <= 0.35
+        and scores.local_inlier_ratio_1s >= 0.85
+        and scores.max_contiguous_outlier_run < 8
+    )
 
 
 def _failed_episode(

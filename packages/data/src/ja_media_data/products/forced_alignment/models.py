@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-FORCED_ALIGNMENT_RECIPE_VERSION = "cohere-transcribe-2-pass1-v1"
+FORCED_ALIGNMENT_RECIPE_VERSION = "cohere-transcribe-2-pass2-v2"
 
 
 @dataclass(frozen=True)

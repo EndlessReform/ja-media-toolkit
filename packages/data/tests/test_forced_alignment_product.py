@@ -87,6 +87,12 @@ class _FakeAligner:
         self.align_calls += 1
         return [(c.source_start_s + self.offset_s, c.source_end_s + self.offset_s) for c in cues]
 
+    def align_crop(
+        self, *, audio_id: str, crop_start_s: float, crop_end_s: float, cues: Sequence[PreparedCue]
+    ) -> list[tuple[float, float]]:
+        self.align_calls += 1
+        return [(c.source_start_s + self.offset_s, c.source_end_s + self.offset_s) for c in cues]
+
 
 class _FakeMarkers:
     bucket = "staging"

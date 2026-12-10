@@ -153,6 +153,10 @@ def test_clean_subtitle_text_and_deduplicate_overlapping_cues() -> None:
     assert "strip_reading_gloss" in cleaned.rules
     assert "halfwidth_alphanumeric" in cleaned.rules
 
+    # Pure music/symbol-only cues are stripped
+    assert clean_subtitle_text("♪～").text == ""
+    assert clean_subtitle_text("～♪").text == ""
+
     cues = [
         SubtitleCue(None, 1, 10.0, 12.0, "待って！"),
         SubtitleCue(None, 2, 10.1, 12.1, "待って！"),  # shadow duplicate
@@ -160,3 +164,17 @@ def test_clean_subtitle_text_and_deduplicate_overlapping_cues() -> None:
     ]
     deduped = deduplicate_overlapping_cues(cues)
     assert [c.index for c in deduped] == [1, 3]
+
+    # Interleaved 3-way WebVTT simultaneous-speaker split + 0.13s gap (Fumoffu ep 12)
+    webvtt_split = [
+        SubtitleCue(None, 60, 219.22, 219.55, "ああ…"),
+        SubtitleCue(None, 61, 219.55, 221.30, "ああ…"),
+        SubtitleCue(None, 62, 219.55, 221.30, "だってそういう触れ込み"),
+        SubtitleCue(None, 63, 221.30, 221.43, "ああ…"),
+        SubtitleCue(None, 64, 221.43, 221.64, "辛いに決まってるじゃない"),
+        SubtitleCue(None, 65, 221.76, 222.76, "辛いに決まってるじゃない"),
+    ]
+    merged = deduplicate_overlapping_cues(webvtt_split)
+    assert [c.index for c in merged] == [60, 62, 64]
+    assert merged[0].start_s == 219.22 and merged[0].end_s == 221.43
+    assert merged[2].start_s == 221.43 and merged[2].end_s == 222.76

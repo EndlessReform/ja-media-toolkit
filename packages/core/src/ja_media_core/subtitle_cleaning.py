@@ -25,6 +25,7 @@ RULE_PARATEXT = "remove_obvious_paratext"
 RULE_LANGUAGE_CAPTION = "remove_language_caption"
 RULE_LEADING_SPEAKER_MARKER = "strip_leading_speaker_marker"
 RULE_TERMINAL_HORIZONTAL_BAR = "strip_terminal_horizontal_bar"
+RULE_SYMBOL_ONLY = "remove_symbol_only"
 
 FLAG_ANGLE_WRAPPED = "angle_wrapped"
 FLAG_INTERNAL_SPEAKER_BOUNDARY = "internal_speaker_boundary"
@@ -50,6 +51,7 @@ _TRAILING_ARROW_RE = re.compile(
 _BASE_CHARACTER_RE = re.compile(
     r"[一-龯々〆ヵヶぁ-んァ-ヶーA-Za-zＡ-Ｚａ-ｚ0-9０-９]"
 )
+_SPEECH_CHAR_RE = re.compile(r"[一-龯々〆ヵヶぁ-んァ-ヶA-Za-zＡ-Ｚａ-ｚ0-9０-９]")
 _READING_RE = re.compile(r"[ぁ-んァ-ヶー・･ 　]+")
 _BRACKETED_PREFIX_RE = re.compile(r"^\s*【[^】]{1,40}】\s*")
 _PARATEXT_RES = (
@@ -161,6 +163,9 @@ def clean_subtitle_text(
         normalized = normalized.replace("･", "・")
         rules.append(RULE_MIDDLE_DOT)
 
+    if not _SPEECH_CHAR_RE.search(normalized):
+        return CleanedTextResult("", (*dict.fromkeys(rules), RULE_SYMBOL_ONLY), flags)
+
     return CleanedTextResult(normalized, tuple(dict.fromkeys(rules)), flags)
 
 
@@ -190,26 +195,48 @@ def deduplicate_overlapping_cues(
     cues: Sequence[SubtitleCue],
     *,
     max_start_delta_s: float = 0.25,
+    max_contiguous_gap_s: float = 0.20,
 ) -> tuple[SubtitleCue, ...]:
-    """Collapse exact-text overlapping shadow/outline cues without dropping dialogue.
+    """Collapse ASS shadow duplicates and merge contiguous WebVTT-split duplicates.
 
-    Only collapses a cue when an earlier cue with identical text started within
-    ``max_start_delta_s`` and still overlaps in time (or has identical bounds),
-    which targets ASS shadow/outline layers while preserving rapid repeated
-    spoken lines.
+    Handles two lossless subtitle duplication patterns:
+    1. Overlapping shadow/outline layers with identical text starting within
+       ``max_start_delta_s``.
+    2. Contiguous or near-contiguous splits (``cue.start_s - prev.end_s <=
+       max_contiguous_gap_s``) produced when WebVTT/Netflix SRT or ASS splits a
+       single spoken line around an overlapping second speaker or scene cut.
+       Tracked per unique text so interleaved speakers merge cleanly into one
+       cue spanning ``[prev.start_s, max(prev.end_s, cue.end_s)]``.
     """
 
     kept: list[SubtitleCue] = []
-    last_by_text: dict[str, SubtitleCue] = {}
+    last_idx_by_text: dict[str, int] = {}
     for cue in cues:
-        prev = last_by_text.get(cue.text)
-        if prev is not None:
+        key = cue.text.strip()
+        prev_idx = last_idx_by_text.get(key)
+        if prev_idx is not None:
+            prev = kept[prev_idx]
             close_start = abs(cue.start_s - prev.start_s) <= max_start_delta_s + 1e-6
             overlaps = cue.start_s <= prev.end_s + 1e-6
-            if close_start and overlaps:
+            contiguous = (
+                cue.start_s >= prev.start_s - 1e-6
+                and cue.start_s - prev.end_s <= max_contiguous_gap_s + 1e-6
+            )
+            if (close_start and overlaps) or contiguous:
+                merged_end = max(prev.end_s, cue.end_s)
+                if merged_end > prev.end_s:
+                    kept[prev_idx] = SubtitleCue(
+                        source_path=prev.source_path,
+                        index=prev.index,
+                        start_s=prev.start_s,
+                        end_s=merged_end,
+                        text=prev.text,
+                        timing_settings=prev.timing_settings,
+                        metadata=dict(prev.metadata),
+                    )
                 continue
+        last_idx_by_text[key] = len(kept)
         kept.append(cue)
-        last_by_text[cue.text] = cue
     return tuple(kept)
 
 

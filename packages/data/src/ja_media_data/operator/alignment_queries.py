@@ -101,8 +101,19 @@ def list_alignment_episodes(
         empty = AlignmentCorpusSummary(0, 0, 0, 0, 0, 0, None)
         return empty, ()
 
+    latest_cte = """
+        WITH latest AS (
+            SELECT *
+            FROM forced_alignment_episodes
+            QUALIFY row_number() OVER (
+                PARTITION BY canonical_id
+                ORDER BY computed_at DESC, recipe_version DESC
+            ) = 1
+        )
+    """
     summary_row = connection.execute(
-        """SELECT
+        latest_cte
+        + """SELECT
                count(*),
                count(*) FILTER (WHERE status = 'accepted'),
                count(*) FILTER (WHERE status = 'needs_fallback'),
@@ -110,7 +121,7 @@ def list_alignment_episodes(
                count(*) FILTER (WHERE status = 'failed'),
                coalesce(sum(cue_count), 0),
                round(median(local_mad_s) FILTER (WHERE status = 'accepted'), 3)
-           FROM forced_alignment_episodes"""
+           FROM latest"""
     ).fetchone()
     summary = AlignmentCorpusSummary(
         total_episodes=int(summary_row[0]),
@@ -142,11 +153,12 @@ def list_alignment_episodes(
     }.get(sort, "local_mad_s DESC NULLS LAST")
 
     rows = connection.execute(
-        f"""SELECT canonical_id, series_id, episode, source_ext, status, reason,
+        latest_cte
+        + f"""SELECT canonical_id, series_id, episode, source_ext, status, reason,
                    local_mad_s, local_inlier_ratio_1s, median_offset_s, span_ratio,
                    cue_count, dropped_style_cues, wall_s, audio_sha256,
                    audio_duration_s, subtitle_id, recipe_version
-            FROM forced_alignment_episodes
+            FROM latest
             {where}
             ORDER BY {order_by}
             LIMIT ?""",
