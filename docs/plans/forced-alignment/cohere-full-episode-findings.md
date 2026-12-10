@@ -100,6 +100,73 @@ Cohort: `canonical-diverse-fceb3c7aa02d` (25 series, `609.9 min` / `10.16 hr` au
     - `anilist-10447-e11` (**source mismatch**): 52-minute double-episode SRT
       (`3,118 s`) paired with 24-minute audio (`1,467 s`).
 
+### 4. Full Kitsunekko `.ass`/`.ssa` Corpus Audit (`canonical_episode_inputs` snapshot `152`)
+
+Audited all `144` canonical AniList series (`1,904` episodes, `1,491` with Kitsunekko
+matches; `4,034` Kitsunekko files = `2,295` `.srt`, `1,698` `.ass`, `41` `.ssa`) and
+cached `1,726 / 1,739` raw `.ass`/`.ssa` files locally (`871,443` cues across `6,459`
+`(file, style)` buckets):
+
+- **Coverage:** `80.0%` (`1,193 / 1,491`) of Kitsunekko-matched episodes have an `.srt`
+  (`679` both `.srt` + `.ass`, `514` `.srt`-only); **`20.0%` (`298` episodes across `22`
+  ASS-only series)** are `.ass`/`.ssa`-only. In a 15-episode random side-by-side sample
+  where both exist, `15 / 15` `.srt` files were clean monolingual Japanese (`0` leftover
+  tags), whereas `5 / 15` `.ass` counterparts were noisy bilingual tracks → **always
+  prefer `.srt` over `.ass` when both exist**, and use Gate 0 style filtering to unlock
+  the `20%` `.ass`-only slice.
+- **Embedded Bronze tracks:** `100%` (`3,085 / 3,085`) of `canonical_subtitle_inputs`
+  tracks are already stored as `.srt` (ffmpeg-converted at ingest); a 30-track sample of
+  `declared_language = 'jpn'` tracks was `30 / 30` `non_japanese` (English anchors).
+- **Measured ASS hazards (`1,726` files):**
+  - Unsorted `[Events]`: `894` files (`51.8%`)
+  - Style-separable bilingual (JA + non-JA `Style`s, often with `Default` = EN/ZH):
+    `589` files (`34.1%`); `224,326` cues (`25.7%`) in `non_ja_style` buckets
+  - Zero-duration events: `8,939` total (`7,961` empty after `clean_ass_text()`, `978`
+    non-empty); inverted-duration (`end_s < start_s`): `33` files (70% of sampled
+    inverted cues are real spoken Japanese dialogue with corrupted `end_s` — must be
+    retained with a diagnostic, not dropped)
+  - UTF-16 encoding: `242` files (`14.0%`)
+  - Vector drawings (`{\pN}`): `142` files (`8.2%`, `107,514` drawing events)
+  - Separate ASS furigana/ruby layers: `15,460` cues (`96%`) in named ruby styles
+    (`JP-furigana`, `Rubi`, `Ruby`) + `637` cues (`4%`) in half-size unnamed ruby styles
+    (`OP_JAPkana`, `ED_JAPkana`, `Float_jp`); `4,380` inline `漢字（かな）` cues across
+    `345` files
+  - `※` glossary notes: only `5` files (`0.29%`) — not a general ASS rule
+  - `\pos(...)` trap: `58` files put `\pos(...)` on real Japanese dialogue styles (`JP`,
+    `Default`), so `\pos` cannot be dropped blindly.
+- **Gate 0 + Gate 1 LID transition matrix (`1,725` valid `.ass`/`.ssa` files):**
+  - `japanese → japanese`: `1,381`
+  - `bilingual → japanese` (**rescued**): `334`
+  - `non_japanese → japanese` (**rescued**): `6` (all `6/6` verified valid rescues)
+  - `japanese → bilingual` (**demoted**): `4` (`3` mixed-style `zh+ja`, `1` `ja+en`
+    episode set in Australia; **`0` false rejections** of monolingual Japanese subs)
+  - External validity (`flash_lite` audits): `18 / 18` dropped cues from rescued series
+    correctly dropped (`0` false positives); `0 / 18` bilingual leaks in kept cues.
+
+### 5. Cohere `/align/batch` Throughput Sweep (`melchior-1:8010`, RTX 5090)
+
+Tested `8` full ~24-minute episodes (`191.0 min` audio, `359` Cohere chunks, `8/8`
+cache hits) and `16 × 60 s` short crops:
+
+| Workload | `bsz` | `max_chunks` | Wall | Speed | `decode_s` | `encoder_s` | `align_s` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Full episodes (`8 × 24m`) | `1` | — | `15.31 s` | `748×` | `4.09 s` | `5.09 s` | `3.17 s` |
+| Full episodes (`8 × 24m`) | `2` | `128` | `13.75 s` | `834×` | `2.21 s` | `5.38 s` | `3.36 s` |
+| Full episodes (`8 × 24m`) | `4` | `128` | `12.54 s` | `914×` | `1.20 s` | `5.16 s` | `3.35 s` |
+| Full episodes (`8 × 24m`) | `8` | `128`/`256` | `502` | — | — | OOM | — |
+| Short crops (`16 × 60s`) | `1` | — | `1.96 s` | `490×` | `0.90 s` | `0.63 s` | `0.15 s` |
+| Short crops (`16 × 60s`) | `4` | `128` | `1.08 s` | `885×` | `0.25 s` | `0.46 s` | `0.15 s` |
+| Short crops (`16 × 60s`) | `16` | `128` | `1.03 s` | `930×` | `0.25 s` | `0.45 s` | `0.13 s` |
+
+- **Key finding:** One 24-minute episode (~45 Cohere `<=35 s` chunks) **already
+  saturates the RTX 5090 encoder** (`encoder_s` is flat at `5.09–5.38 s` across
+  `bsz=1..4`). All full-episode batching gains came from parallel `ffmpeg` decode.
+- **Optimal production shape:** **`bsz = 1` `/align` with client `concurrency = 3`**
+  pipelines CPU `ffmpeg` decode (`0.51 s`) + CPU Viterbi (`0.40 s`) over the locked GPU
+  encoder pass (`0.64 s`), giving `~1,800–2,000×` real-time (`~20–25 min` for `1,491`
+  episodes, `~35–40 min` for `2,474` episodes) with zero cross-episode padding drift and
+  zero OOM risk. `/align/batch` remains useful for batched short-crop re-alignments.
+
 ## Implications for Production Design
 
 1. **Full-episode alignment is Pass 1, not an unguarded single pass:** Passing the
@@ -128,67 +195,64 @@ Before implementing the Silver `forced_alignments` asset, resolve the upstream
 gates below in order. Each gate is small, independently testable, and prevents
 known corpus failures from leaking into GPU backfill.
 
-### Gate 0 — Subtitle Parsing & Cleaning Hygiene (`packages/core`, **do first**)
-Fixes `anilist-4725-e1`-class failures and establishes a clean cue contract.
-- **Upgrade `parse_ass()`** (`packages/core/src/ja_media_core/transcripts.py`):
-  - Preserve ASS `Style` and `Effect` fields in `SubtitleCue.metadata`.
-  - Strip vector drawing commands (`{\p1}`..`{\p0}` / raw `m 0 0 l ...` paths).
-  - Fix codec/extension fallback in `lid_item.py` and `subtitle_lid/compiler.py`
-    so `.ass`/`.ssa` files never fall through to `parse_srt()` when `codec` is missing.
-- **Promote deterministic cleaning** from `research/srt-cleaning-survey` into
-  `packages/core`: sort by `(start_s, end_s)`, strip `※` glossary notes, deduplicate
-  near-identical overlapping ASS shadow/outline cues (`<1 s`), and emit an
-  alignment-only view that excludes non-Japanese karaoke/sign lines while keeping
-  display text intact.
-- **Tolerate minor SRT defects** (e.g., single inverted cue `end_s < start_s`) with
-  a structured diagnostic instead of failing the entire episode.
+### Gate 0 — Subtitle Parsing & Cleaning Hygiene (`packages/core`, **DONE — `a60e723`**)
+- Upgraded `parse_ass()` / `clean_ass_text()` / `parse_subtitle()` / `decode_subtitle_bytes()`
+  in `packages/core/src/ja_media_core/transcripts.py` (UTF-16 BOM + CJK fallback, `{\pN}`
+  vector drawing stripping, `[V4+ Styles]` font sizes, per-cue ASS signals, stable
+  `(start_s, end_s)` sorting, `timing_issue` diagnostics without dropping real dialogue,
+  and tolerant `strict_timing=False` on `parse_srt()`).
+- Fixed missing-codec `.ass`/`.ssa` dispatch in `lid_item.py` and `subtitle_lid/compiler.py`.
+- Implemented corpus-measured style-level ASS alignment-view filter in
+  `packages/core/src/ja_media_core/ass_filter.py` (`non_ja_style`, `ruby_style`,
+  `karaoke_or_effect_style`, `burst_or_dup_style` guarded by `style != main_style`).
+- Promoted vetted deterministic cleaning (`clean_subtitle_text()`,
+  `deduplicate_overlapping_cues()`) into `packages/core/src/ja_media_core/subtitle_cleaning.py`.
 
-### Gate 1 — Language ID & Span Sanity (`packages/core` + `packages/data`, **do second**)
-Stops genuinely mismatched tracks (`anilist-12445-e9`, `anilist-10793-e11`,
-`anilist-10447-e11`) before alignment runs.
-- **Fix Chinese+Japanese blind spot in `subtitle_lid.py`**
-  (`packages/core/src/ja_media_core/subtitle_lid.py`):
-  - Gate the Japanese fast-path shortcut on `long_line_no_kana_ratio` (already
-    computed by `calculate_script_metrics()`, currently unused) so 50/50 `zh+ja`
-    tracks are sent to FastText instead of auto-passing as `JAPANESE`.
-  - Tighten `japanese_lid_ratio` (currently `0.60`, which classifies tracks with
-    up to 39% English lines as `JAPANESE`) so mixed `en+ja`/`zh+ja` tracks land
-    in `BILINGUAL`.
-- **Add duration sanity check:** Surface `audio_duration_s` on
-  `canonical_episode_inputs` (or during `cleaned_subtitles` compilation) and flag
-  tracks whose subtitle span grossly disagrees with audio length (e.g.,
-  `max_cue_end_s / audio_duration_s > 1.15` or `< 0.50`).
+### Gate 1 — Language ID & Span Sanity (`packages/core`, **DONE — `a60e723`**)
+- Fixed both `zh+ja` blind spots in `packages/core/src/ja_media_core/subtitle_lid.py`:
+  gated the `JAPANESE` fast-path on `long_line_no_kana_ratio <= 0.20`, allowed Han-based
+  bilingualism (`long_line_no_kana_ratio >= 0.15`) in the `BILINGUAL` branch, and
+  tightened `japanese_lid_ratio` from `0.60` to `0.80`.
+- Added pure `check_subtitle_span(cues, audio_duration_s)` using `p98` cue end time in
+  `packages/core/src/ja_media_core/subtitle_cleaning.py`.
 
-### Gate 2 — Worker Handoff Scaling Fixes (`packages/data`, **do third**)
-Prevents operational blowups when scaling Celery + DuckLake from 100 CPU LID items
-to ~2,500 GPU alignment episodes (`packages/data/src/ja_media_data/workers/`).
-- **Deterministic cross-run `request_id`:** Remove `campaign_run_id` from the
-  `request_id` hash (`lid_handoff.py:139`) so retries/restarts reuse already-written
-  S3 result markers instead of re-running completed work.
-- **Eliminate per-item DuckLake DML loops:** Stop issuing per-row `DELETE`/`INSERT`/
-  `UPDATE` commits on `worker_handoff_items` inside the dispatch loop (which causes
-  thousands of tiny DuckLake Parquet commits); batch handoff state commits or keep
-  in-flight state in PostgreSQL.
-- **Bound S3 polling:** Replace `O(N)` per-tick `GET` loops with `list_objects_v2`
-  prefix listing or bounded in-flight windows.
-- **Dispatch by operation in `workers/app.py`:** Replace the hardcoded
-  `execute_lid_item` call with a registry keyed by `envelope.payload.operation`.
+### Adapter Hardening (`deploy/cohere-transcribe-2-adapter`, **DONE — `dde5f3c`, `3f6cf16`**)
+- Extracted `contracts.py`, `batching.py`, and `audio_cache.py` (reducing `adapter.py`
+  from 388 to 355 lines), added `POST /align/batch`, and added LRU disk-cap eviction
+  (`ALIGNER_AUDIO_CACHE_MAX_GB`, default `10.0 GB`) to `/tmp/cohere-audio-cache`.
 
-### Phase 3 — Production `forced_alignments` Silver Asset (after Gates 0–2)
-- Implement `cleaned_subtitles` and `forced_alignments` DuckLake Silver tables and
-  Dagster assets backed by the remote `cohere-transcribe-2-adapter` HTTP service.
-- Run Pass-1 full-episode alignment, score with rolling-window `local_mad_s` and
-  `local_inlier_ratio_1s`, and trigger a segmented fallback (3–5 min chunks) if
-  Pass-1 shows a mid-episode cursor runaway.
-- Validate on a 100–200 episode canary before full ~2,474-episode backfill (~80 min
-  on RTX 5090).
+### Gate 2 — Worker Handoff Scaling Fixes (`packages/data`, **deferred / decoupled from Phase 3**)
+Only required if scaling Celery-backed `subtitle_lid` or routing alignment through
+Celery. Because `cohere-transcribe-2-adapter` is already an HTTP service and `bsz = 1`
+with `concurrency = 3` saturates the 5090, Phase 3 `forced_alignments` can call the
+HTTP adapter directly with S3 result markers + 500-episode DuckLake checkpoints,
+bypassing Celery/RabbitMQ entirely.
 
-### Phase 4 — Adapter Hardening & Later Polish (deferred)
-- Split `deploy/cohere-transcribe-2-adapter/adapter.py` (388 lines) and
-  `ctc_posteriors.py` (312 lines) below the 300-line soft limit, and add an LRU
-  cap on `/tmp/cohere-audio-cache`.
-- Optimize `canonical_inputs` manifest re-reads (`selection.py:72`) if corpus grows
-  well past ~2.5k episodes.
+### Phase 3 — Production `forced_alignments` Silver Asset (**NEXT**)
+- Implement Silver `forced_alignments` (and confirm whether `cleaned_subtitles` is a
+  standalone Silver asset) backed by direct HTTP calls (`bsz = 1`, `c = 3`) to
+  `cohere-transcribe-2-adapter`.
+- Candidate selection order: prefer `.srt` over `.ass`/`.ssa` when both exist (`80%`
+  of covered episodes); apply Gate 0 ASS style filter on `.ass`-only episodes (`20%`);
+  require Gate 1 `JAPANESE` + span sanity.
+- Durability & snapshot hygiene: write per-episode content-addressed JSON result
+  markers to Garage S3 (zero lost work on crash) and commit DuckLake Silver snapshots
+  in **500-episode checkpoints** (~3–5 clean snapshots for full backfill).
+- Validate on a 100-episode canary before full backfill (`~20–25 min` for `1,491`
+  episodes, `~35–40 min` for `2,474` episodes on RTX 5090).
+
+### Phase 4 — Post-Phase-3 Hardening & Gold Promotion
+1. **Pass-2 fallback (~5–10% of episodes):** For Pass-1 `local_mad_s` failures, retry
+   with segmented 3–5 min overlapping chunks and/or Kitsunekko candidate #2; quarantine
+   remaining failures (~2–5%).
+2. **Cue-level outlier handling (~2–5% of cues):** Flag high local-residual cues
+   (`|Δ_i - local_median_Δ|`) as `low_confidence` or optionally run batched `±15 s`
+   tight-window re-alignment via `/align/batch`.
+3. **Human listening calibration:** Spot-listen to ~20–30 stratified episodes (~100 cues)
+   across `local_mad_s` bands (SRT, rescued ASS, piecewise cuts, borderline MAD, outlier
+   cues) before promoting Silver to Gold `canonical_aligned_subtitles`.
+4. **Optional LLM text polish (decoupled from timing):** Layer nuanced vocalization/SFX
+   text cleanup later if needed for mining/Anki without re-running alignment.
 
 ## Open Design Decisions to Confirm Later
 
