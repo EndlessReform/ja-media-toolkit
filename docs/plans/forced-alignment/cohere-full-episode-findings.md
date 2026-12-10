@@ -241,6 +241,21 @@ bypassing Celery/RabbitMQ entirely.
 - Validate on a 100-episode canary before full backfill (`~20–25 min` for `1,491`
   episodes, `~35–40 min` for `2,474` episodes on RTX 5090).
 
+### Phase 3.1 — Canary-Driven Fixes (Backlog before Full Backfill)
+1. **Merge contiguous identical-text splits (`deduplicate_overlapping_cues`):**
+   Netflix/WebVTT→SRT simultaneous-speaker splits slice one spoken line into
+   back-to-back contiguous cues (`[t0, t1]` + `[t1, t2]` where `end_1 == start_2`).
+   Found `140` such split duplicates across the `18` `needs_fallback` episodes in the
+   100-episode canary (e.g., `anilist-57-e8` cues `164–180`, causing a `+336 s`
+   monotonic CTC runaway). Merging contiguous identical-text cues
+   (`|cue.start_s - prev.end_s| <= 0.05 s`) is lossless and fixes both `.srt`
+   simultaneous-speaker splits and `.ass` scene-cut splits.
+2. **Pass-2 segmented fallback for global CTC collapses:**
+   For `needs_fallback` episodes where global monotonic CTC collapses or runs away
+   mid-episode (e.g., `anilist-75-e5` collapsing at cue `84`), re-align in
+   overlapping 3–5 minute windows (and/or fall back to Kitsunekko candidate #2) so a
+   local mismatch cannot poison the rest of the episode.
+
 ### Phase 4 — Post-Phase-3 Hardening & Gold Promotion
 1. **Pass-2 fallback (~5–10% of episodes):** For Pass-1 `local_mad_s` failures, retry
    with segmented 3–5 min overlapping chunks and/or Kitsunekko candidate #2; quarantine

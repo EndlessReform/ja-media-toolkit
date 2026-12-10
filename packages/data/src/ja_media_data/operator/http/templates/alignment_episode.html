@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}anilist-{{ detail.episode.series_id }}-e{{ detail.episode.episode }} Alignment{% endblock %}
+{% block content %}
+<section class="panel">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+    <div>
+      <a href="/operator/alignments">&larr; Back to Triage</a>
+      <h1 style="margin:0.25rem 0;">anilist-{{ detail.episode.series_id }}-e{{ detail.episode.episode }}</h1>
+    </div>
+    <div style="display:flex;gap:0.75rem;align-items:center;">
+      {% if outliers_only %}
+      <a href="/operator/alignments/{{ detail.episode.canonical_id }}">Show all ({{ detail.episode.cue_count }})</a>
+      {% else %}
+      <a href="/operator/alignments/{{ detail.episode.canonical_id }}?outliers_only=true">Outliers &gt;1s only ({{ detail.outlier_count }})</a>
+      {% endif %}
+      <a href="/operator/alignments/{{ detail.episode.canonical_id }}/srt">Download Aligned SRT</a>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin:0.75rem 0;">
+    <div><strong>Status:</strong> {{ detail.episode.status }}</div>
+    <div><strong>Ext:</strong> {{ detail.episode.source_ext or "—" }}</div>
+    <div><strong>Local MAD:</strong> {{ "%.3fs"|format(detail.episode.local_mad_s) if detail.episode.local_mad_s is not none else "—" }}</div>
+    <div><strong>Inlier 1s:</strong> {{ "%.1f%%"|format(detail.episode.local_inlier_ratio_1s * 100) if detail.episode.local_inlier_ratio_1s is not none else "—" }}</div>
+    <div><strong>Med Offset:</strong> {{ "%+.2fs"|format(detail.episode.median_offset_s) if detail.episode.median_offset_s is not none else "—" }}</div>
+    <div><strong>Outliers (&gt;1s):</strong> {{ detail.outlier_count }} / {{ detail.episode.cue_count }}</div>
+  </div>
+
+  <div style="position:sticky;top:0;background:var(--surface, #16181d);padding:0.5rem 0;border-bottom:1px solid #333;margin-bottom:0.75rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap;">
+    <audio id="cue-player" controls preload="none" style="width:360px;"></audio>
+    <label style="font-size:0.9rem;">Clip pad:
+      <select id="clip-pad-s">
+        <option value="0" selected>0 ms (exact borders)</option>
+        <option value="0.4">400 ms (context)</option>
+      </select>
+    </label>
+    <span id="cue-player-label" style="font-size:0.9rem;opacity:0.85;">Click Aligned or Source on any cue</span>
+  </div>
+
+  <table class="data-table" style="width:100%;border-collapse:collapse;">
+    <thead>
+      <tr>
+        <th style="text-align:right;">#</th>
+        <th style="text-align:right;">Source</th>
+        <th style="text-align:right;">Aligned</th>
+        <th style="text-align:right;">ΔStart</th>
+        <th style="text-align:right;">Residual</th>
+        <th style="text-align:left;">Text</th>
+        <th style="text-align:left;">Listen</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for cue in detail.cues %}
+      <tr {% if cue.local_residual_s > 1.5 %}style="background:rgba(220,60,60,0.16);"{% elif cue.local_residual_s > 0.5 %}style="background:rgba(220,160,40,0.12);"{% endif %}>
+        <td style="text-align:right;">{{ cue.cue_index }}</td>
+        <td style="text-align:right;white-space:nowrap;">{{ "%.2f"|format(cue.source_start_s) }}–{{ "%.2f"|format(cue.source_end_s) }}</td>
+        <td style="text-align:right;white-space:nowrap;">{{ "%.2f"|format(cue.aligned_start_s) }}–{{ "%.2f"|format(cue.aligned_end_s) }}</td>
+        <td style="text-align:right;white-space:nowrap;">{{ "%+.2fs"|format(cue.delta_start_s) }}</td>
+        <td style="text-align:right;white-space:nowrap;">{{ "%.2fs"|format(cue.local_residual_s) }}</td>
+        <td>
+          <div>{{ cue.display_text }}</div>
+          {% if cue.alignment_text != cue.display_text %}
+          <div style="font-size:0.85em;opacity:0.7;">align: {{ cue.alignment_text }}</div>
+          {% endif %}
+          {% if cue.flags %}<div style="font-size:0.8em;opacity:0.6;">flags: {{ cue.flags }}</div>{% endif %}
+        </td>
+        <td style="white-space:nowrap;">
+          <button type="button" onclick="playCueClip('{{ detail.episode.canonical_id }}', {{ cue.aligned_start_s }}, {{ cue.aligned_end_s }}, 'Cue #{{ cue.cue_index }} (aligned)')">Aligned</button>
+          <button type="button" onclick="playCueClip('{{ detail.episode.canonical_id }}', {{ cue.source_start_s }}, {{ cue.source_end_s }}, 'Cue #{{ cue.cue_index }} (source)')">Source</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">No cues to display.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<script>
+function playCueClip(canonicalId, startS, endS, label) {
+  const player = document.getElementById("cue-player");
+  const status = document.getElementById("cue-player-label");
+  const padS = document.getElementById("clip-pad-s").value;
+  status.textContent = "Loading " + label + "...";
+  player.src = `/operator/alignments/${encodeURIComponent(canonicalId)}/clip?start_s=${startS}&end_s=${endS}&pad_s=${padS}`;
+  player.play().then(() => {
+    status.textContent = `Playing ${label} (pad=${padS}s)`;
+  }).catch(() => {
+    status.textContent = "Ready: " + label;
+  });
+}
+</script>
+{% endblock %}

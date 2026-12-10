@@ -43,8 +43,9 @@ from ja_media_data.operator.resolution_review.promotion import (
 )
 from ja_media_data.operator.resolution_review.streaming import ResolutionReviewSession
 from ja_media_data.operator.resolution_review.toolbox import ReviewContext
+import dagster as dg
 from ja_media_data.orchestration.dagster.definitions import build_definitions
-from ja_media_data.orchestration.dagster.gateway import DagsterGateway
+from ja_media_data.orchestration.dagster.gateway import DagsterGateway, DagsterUnavailable
 from ja_media_data.settings import get_settings
 from ja_media_data.storage.bronze import bronze_store_from_settings
 
@@ -87,7 +88,14 @@ class OperatorRuntime:
     def __init__(self, *, pool_size: int = 2, cache_entries: int = 512) -> None:
         self.pool = RepositoryPool(pool_size)
         self.cache = ProjectionCache(cache_entries)
-        self.gateway = DagsterGateway.from_settings()
+        try:
+            self.gateway = DagsterGateway.from_settings()
+        except DagsterUnavailable:
+            self.gateway = DagsterGateway(
+                dg.DagsterInstance.ephemeral(),
+                ui_url=get_settings().dagster.ui_url,
+                owns_instance=True,
+            )
         self.campaigns = CampaignCatalog(build_definitions())
         # HITL state is intentionally process-local and owned by the app lifespan.
         self.paused_reviews: dict[str, PausedReview] = {}
