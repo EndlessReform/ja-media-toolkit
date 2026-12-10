@@ -228,33 +228,105 @@ with `concurrency = 3` saturates the 5090, Phase 3 `forced_alignments` can call 
 HTTP adapter directly with S3 result markers + 500-episode DuckLake checkpoints,
 bypassing Celery/RabbitMQ entirely.
 
-### Phase 3 — Production `forced_alignments` Silver Asset (**NEXT**)
-- Implement Silver `forced_alignments` (and confirm whether `cleaned_subtitles` is a
-  standalone Silver asset) backed by direct HTTP calls (`bsz = 1`, `c = 3`) to
-  `cohere-transcribe-2-adapter`.
-- Candidate selection order: prefer `.srt` over `.ass`/`.ssa` when both exist (`80%`
-  of covered episodes); apply Gate 0 ASS style filter on `.ass`-only episodes (`20%`);
-  require Gate 1 `JAPANESE` + span sanity.
-- Durability & snapshot hygiene: write per-episode content-addressed JSON result
-  markers to Garage S3 (zero lost work on crash) and commit DuckLake Silver snapshots
-  in **500-episode checkpoints** (~3–5 clean snapshots for full backfill).
-- Validate on a 100-episode canary before full backfill (`~20–25 min` for `1,491`
-  episodes, `~35–40 min` for `2,474` episodes on RTX 5090).
+### Phase 3 — Production `forced_alignments` Silver Asset (**DONE — `08a7688`, `bdfe671`**)
+- Implemented Silver `forced_alignments` (`forced_alignment_episodes` +
+  `forced_alignment_cues`, migration `010_forced_alignments.sql`) backed by direct HTTP
+  calls (`bsz = 1`, `c = 3`) to `cohere-transcribe-2-adapter`, per-episode S3 result
+  markers, and 500-episode DuckLake checkpoints.
+- Added the corpus-grain alignment review UI (`/operator/alignments`,
+  `/operator/alignments/{canonical_id}`, exact-border clip playback, and SRT download).
 
-### Phase 3.1 — Canary-Driven Fixes (Backlog before Full Backfill)
-1. **Merge contiguous identical-text splits (`deduplicate_overlapping_cues`):**
-   Netflix/WebVTT→SRT simultaneous-speaker splits slice one spoken line into
-   back-to-back contiguous cues (`[t0, t1]` + `[t1, t2]` where `end_1 == start_2`).
-   Found `140` such split duplicates across the `18` `needs_fallback` episodes in the
-   100-episode canary (e.g., `anilist-57-e8` cues `164–180`, causing a `+336 s`
-   monotonic CTC runaway). Merging contiguous identical-text cues
-   (`|cue.start_s - prev.end_s| <= 0.05 s`) is lossless and fixes both `.srt`
-   simultaneous-speaker splits and `.ass` scene-cut splits.
-2. **Pass-2 segmented fallback for global CTC collapses:**
-   For `needs_fallback` episodes where global monotonic CTC collapses or runs away
-   mid-episode (e.g., `anilist-75-e5` collapsing at cue `84`), re-align in
-   overlapping 3–5 minute windows (and/or fall back to Kitsunekko candidate #2) so a
-   local mismatch cannot poison the rest of the episode.
+### Phase 3.1 — Canary-Driven Fixes & Full-Corpus Backfill (**DONE — `4890270`, DEV snapshot `166`**)
+1. **Merged contiguous/interleaved identical-text splits (`deduplicate_overlapping_cues`):**
+   Merges back-to-back identical-text WebVTT/SRT and ASS splits (`<= 0.20 s`) and
+   strips pure symbol/music-only cues (`♪～`, `～♪`).
+2. **Tightened acceptance gate + Pass-2 overlapping-context fallback:**
+   Tightened `accepted` to `local_mad_s <= 0.35`, `local_inlier_ratio_1s >= 0.85`, and
+   `max_contiguous_outlier_run < 8` (`r > 1.0 s`). Added overlapping-context (`±8` cues,
+   `±15 s` pad) 4-minute Pass-2 segmented re-alignment (`cohere-transcribe-2-pass2-v2`).
+3. **Full-corpus backfill results (DEV DuckLake snapshot `166`, `1,904` canonical episodes,
+   `~1h 45m` on RTX 5090, `0` crashes, `495,506` aligned cues):**
+   - **`accepted`: `1,152`** (`1,055` `.srt` at `0.040 s` med MAD / `94.8%` med inlier,
+     `87` via Pass-2; `97` `.ass` at `0.040 s` med MAD / `96.4%` med inlier, `9` via
+     Pass-2).
+   - **`needs_fallback`: `243`** (`220` `.srt`, `23` `.ass`):
+     - `137` already `>= 85%` inlier (`0.049 s` med MAD) — mostly tripped `run = 8–11`
+       on OP/ED songs.
+     - `70` borderline `70–85%` inlier (`0.076 s` med MAD) — led by `anilist-57` (BECK,
+       English dialogue/songs).
+     - `17` partial breaks `40–70%` inlier (`0.217 s` med MAD).
+     - `19` severe `< 40%` inlier (`9.35 s` med MAD) — **`17 / 19` are upstream matching
+       bugs**, not aligner failures: `7 / 19` are `anilist-2159` (*Big Windup* S2 audio
+       bound to S1 AniList ID `2159`), `10 / 19` are Kitsunekko `PTN.parse()` mis-parsing
+       CRC32 hashes as episode numbers (`[E23AD666]` → ep 23, `[B0538E3D]` → ep 3),
+       `1 / 19` is `anilist-20614-e12` (English speech in Australia), and only `1 / 19`
+       (`anilist-1536-e15` cue 159 fight scene) is a genuine severe aligner collapse.
+   - **`no_usable_subtitle`: `509`** (`479` no Kitsunekko files; `30` Gate 1
+     `span_exceeds_audio`).
+
+### Phase 3.2 — Preprocessing Hygiene, Episode-Matching Guard, and Kana-SFX Policy (**NEXT**)
+
+Human spot-listening on borderline `accepted` episodes (`anilist-348-e2`,
+`anilist-16498-e8`, `anilist-21711-e5`) plus a full-corpus DuckDB audit across all
+`414,069` `accepted` cues in snapshot `166` and two `flash_lite` subagent text audits
+(`batch8_outlier_text.json`, `batch9_leaked_labels.json`) identified three distinct
+pre-Gold issues:
+
+- **Measured corpus findings (`414,069` `accepted` cues, snapshot `166`):**
+  - `21,671` cues (`5.23%`) have `local_residual_s > 1.0 s`; `29,997` cues (`7.2%`)
+    carry `cleaning_flags != ''`, accounting for `26.4%` (`5,720`) of all outliers.
+  - **Leaked speaker/SFX parentheticals (`2,531` cues):** **`2,312` (`91.3%`)** occurred
+    when `cleaning_flags != ''` (`219` when unflagged). In a 41-cue cross-series
+    subagent audit (`batch9_leaked_labels.json`), **`40 / 41` (`97.6%`)** were
+    `flagged_bypass_speaker_or_sfx` (e.g. `（笹部）`, `（窓が開く音）（宗介）`,
+    `20:00（フタマルマルマル）`), `1 / 41` was an unmatched opening parenthesis, and
+    `0 / 41` were legitimate dialogue.
+    - **Root cause:** `clean_subtitle_text()` in
+      `packages/core/src/ja_media_core/subtitle_cleaning.py` still contains an early
+      `if flags: return` bypass inherited from the LLM-routing prototype, which skips
+      all speaker-label, parenthetical-SFX, and reading-gloss stripping whenever
+      `repetitive_kana` or another flag triggers.
+  - **Outlier text taxonomy (`batch8_outlier_text.json`, `50` `local_residual_s > 1.0 s`
+    cues across `50` accepted series):**
+    - `25 / 50` (`50%`): `normal_dialogue` (acoustic/BGM/overlap timing drift).
+    - `19 / 50` (`38%`): `non_lexical_sfx` (breathing/grunts/exclamations such as
+      `ハァ ハァ…`, `はうっ はうっ はうっ はうっ…`, `うわッ`, `フッ`). Notably,
+      space-separated repeats (`ハァ ハァ…`, `はうっ はうっ…`) had `cleaning_flags == ''`
+      because `screen_subtitle_flags()` checks `repetitive_kana` without collapsing
+      whitespace first.
+    - `3 / 50` (`6%`): `lyrics_or_song`; `2 / 50` (`4%`): `leaked_markup_or_label`;
+      `1 / 50` (`2%`): `other_non_dialogue`.
+
+- **Recommended Phase 3.2 scope of work:**
+  1. **Remove the `if flags: return` bypass in `clean_subtitle_text()`:** Always run
+     deterministic speaker-label, parenthetical-SFX, and reading-gloss cleanup while
+     still returning `flags` as metadata for downstream filtering. Eliminates `>90%` of
+     leaked speaker/SFX parentheticals immediately.
+  2. **Tighten `screen_subtitle_flags()` for inline kana SFX & vocalizations (no NER/LLM
+     required for v1):**
+     - Collapse whitespace/punctuation before checking `repetitive_kana` so
+       `ハァ ハァ…` and `はうっ はうっ…` are flagged consistently.
+     - Add a narrow, deterministic `non_lexical_vocalization` flag for cues composed
+       solely of short kana interjections/grunts/gasps (with unit tests verifying real
+       short Japanese dialogue like `はい`, `うん`, `えっ`, `いや`, `そう` is not
+       flagged).
+     - At Gold ASR-benchmark export time, filter out cues with `cleaning_flags != ''`
+       or `local_residual_s > 0.5 s` (retaining `~360k+` clean, tightly-aligned lexical
+       Japanese cues). Optional LLM text polish remains decoupled and only ever needs to
+       inspect the `~7%` flagged subset if mining/Anki later wants to rescue them.
+  3. **Fix upstream episode-matching bugs (`17 / 19` severe failures):**
+     - Fix `matches_runtime_episode()` in
+       `envs/services/src/ja_media_services/kitsunekko_subtitles/episode.py` to prefer
+       indexed `episode_local` over `PTN.parse(stem)` (preventing CRC32 hash digits from
+       masquerading as episode numbers).
+     - Add an exact `episode_local == episode_number` guard in
+       `packages/data/src/ja_media_data/products/forced_alignment/candidates.py`.
+     - Add a binding override for *Big Windup* Season 2 (`anilist-2159` → Season 2
+       AniList ID).
+  4. **Calibrate Gold episode promotion bar:** Spot-check a small slice of the `137`
+     `needs_fallback` episodes that already have `>= 85%` inlier (`0.049 s` med MAD) and
+     only tripped `max_contiguous_outlier_run = 8–11` on OP/ED lyrics before deciding
+     whether to trim/exclude OP/ED runs or keep them out of Gold v1.
 
 ### Phase 4 — Post-Phase-3 Hardening & Gold Promotion
 1. **Pass-2 fallback (~5–10% of episodes):** For Pass-1 `local_mad_s` failures, retry
