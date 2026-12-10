@@ -217,3 +217,23 @@ Shared DEV must prove:
 The E1-B job and object-store protocol were removed after freezing the
 transport-neutral worker envelope and invocation contracts. Experimental jobs
 must not be registered in production `Definitions`.
+
+## Local DEV migrations and ad-hoc job runs
+
+Apply checked-in, additive DuckLake and control-Postgres migrations against DEV
+using the built-in entrypoint (never ad-hoc Python):
+
+```sh
+JA_MEDIA_DATA_CONFIG=packages/data/config.dev.toml uv run ja-data-schema-init
+```
+
+Run a non-Celery Dagster job locally against DEV with full stack traces (prefer
+`dagster job execute` over `dagster asset materialize`, which hides tracebacks):
+
+```sh
+JA_MEDIA_DATA_CONFIG=packages/data/config.dev.toml \
+COHERE_ALIGNER_BASE_URL=http://<gpu-host>:8010 \
+uv run dagster job execute \
+  -m ja_media_data.orchestration.dagster.definitions \
+  -j forced_alignments_from_canonical
+```

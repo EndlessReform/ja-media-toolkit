@@ -25,6 +25,7 @@ from ja_media_data.products.forced_alignment.runner import (
     CohereHttpAdapterClient,
     align_episodes_in_checkpoints,
 )
+from ja_media_data.settings import get_settings
 
 
 RESOURCE = {"product_runtime"}
@@ -80,7 +81,7 @@ def forced_alignments(context):
     concurrency = int(cfg["concurrency"])
     adapter_url = (
         str(cfg["adapter_url"]).strip()
-        or runtime.settings.services.cohere_adapter_url
+        or get_settings().services.cohere_adapter_url
         or os.environ.get("COHERE_ALIGNER_BASE_URL", "").strip()
     )
     if not adapter_url:
@@ -98,7 +99,9 @@ def forced_alignments(context):
     )
     aligner = CohereHttpAdapterClient(adapter_url)
     kitsunekko = HttpKitsunekkoSubtitlesClient(timeout_s=30.0)
-    markers = runtime.lid_handoff.markers if runtime.lid_handoff is not None else None
+    markers = runtime.markers or (
+        runtime.lid_handoff.markers if runtime.lid_handoff is not None else None
+    )
 
     status_counts: Counter[str] = Counter()
     total_episodes = 0
