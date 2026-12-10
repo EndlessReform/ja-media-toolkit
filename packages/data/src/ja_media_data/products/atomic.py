@@ -150,29 +150,77 @@ class AtomicProductStore:
 
         computed_at = datetime.now(UTC)
         materialization_id = self._new_materialization_id(target)
-        predicate = " AND ".join(f"{column} = ?" for column in key_columns)
         unique_keys = list(dict.fromkeys(keys))
-        self.connection.execute("BEGIN TRANSACTION")
+        temp_tables: list[str] = []
         try:
-            self._insert_materialization(
-                materialization_id,
-                target,
-                fingerprint,
-                computed_at,
-                context,
-                scope="items",
-            )
-            for table, columns, values in tables:
-                if unique_keys:
-                    self.connection.executemany(
-                        f"DELETE FROM {table} WHERE {predicate}", unique_keys
+            key_cols_sql = ", ".join(key_columns)
+            if unique_keys and tables:
+                first_table = tables[0][0]
+                self.connection.execute(
+                    f"CREATE OR REPLACE TEMP TABLE _merge_keys AS "
+                    f"SELECT {key_cols_sql} FROM {first_table} LIMIT 0"
+                )
+                temp_tables.append("_merge_keys")
+                placeholders = ", ".join("?" for _ in key_columns)
+                self.connection.executemany(
+                    f"INSERT INTO temp.main._merge_keys VALUES ({placeholders})",
+                    unique_keys,
+                )
+
+            staged: list[tuple[str, str, str | None]] = []
+            for idx, (table, columns, values) in enumerate(tables):
+                full_cols = (*columns, "computed_at", "run_id")
+                names = ", ".join(full_cols)
+                if values:
+                    stage_name = f"_merge_rows_{idx}"
+                    self.connection.execute(
+                        f"CREATE OR REPLACE TEMP TABLE {stage_name} AS "
+                        f"SELECT {names} FROM {table} LIMIT 0"
                     )
-                augmented = [row + (computed_at, context.attempt_id) for row in values]
-                self._insert_many(table, (*columns, "computed_at", "run_id"), augmented)
-            self.connection.execute("COMMIT")
-        except Exception:
-            self.connection.execute("ROLLBACK")
-            raise
+                    temp_tables.append(stage_name)
+                    augmented = [
+                        row + (computed_at, context.attempt_id) for row in values
+                    ]
+                    placeholders = ", ".join("?" for _ in full_cols)
+                    self.connection.executemany(
+                        f"INSERT INTO temp.main.{stage_name} VALUES ({placeholders})",
+                        augmented,
+                    )
+                    staged.append((table, names, stage_name))
+                else:
+                    staged.append((table, names, None))
+
+            self.connection.execute("BEGIN TRANSACTION")
+            try:
+                self._insert_materialization(
+                    materialization_id,
+                    target,
+                    fingerprint,
+                    computed_at,
+                    context,
+                    scope="items",
+                )
+                for table, names, stage_name in staged:
+                    if unique_keys:
+                        predicate = " AND ".join(
+                            f"{table}.{column} = _k.{column}" for column in key_columns
+                        )
+                        self.connection.execute(
+                            f"DELETE FROM {table} USING temp.main._merge_keys AS _k "
+                            f"WHERE {predicate}"
+                        )
+                    if stage_name is not None:
+                        self.connection.execute(
+                            f"INSERT INTO {table} ({names}) "
+                            f"SELECT {names} FROM temp.main.{stage_name}"
+                        )
+                self.connection.execute("COMMIT")
+            except Exception:
+                self.connection.execute("ROLLBACK")
+                raise
+        finally:
+            for temp_name in temp_tables:
+                self.connection.execute(f"DROP TABLE IF EXISTS temp.main.{temp_name}")
         self._attach_snapshot(materialization_id)
         return ProductCommitResult(
             target, bool(rows), fingerprint, rows, materialization_id
