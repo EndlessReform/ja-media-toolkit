@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Lock
 import tomllib
 from typing import Iterator
 
@@ -17,12 +18,24 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from contracts import AudioCacheRequest
 
+DEFAULT_MAX_CACHE_BYTES = int(
+    float(os.environ.get("ALIGNER_AUDIO_CACHE_MAX_GB", "10.0")) * (1024**3)
+)
+
 
 class AudioCache:
-    """Read-only S3-to-local-disk audio cache keyed by content SHA-256."""
+    """Read-only S3-to-local-disk audio cache keyed by content SHA-256 with LRU eviction."""
 
-    def __init__(self, root: Path, data_config_path: Path) -> None:
+    def __init__(
+        self,
+        root: Path,
+        data_config_path: Path,
+        *,
+        max_bytes: int = DEFAULT_MAX_CACHE_BYTES,
+    ) -> None:
         self.root = root
+        self.max_bytes = max_bytes
+        self._lock = Lock()
         self.root.mkdir(parents=True, exist_ok=True)
         bronze = tomllib.loads(data_config_path.read_text(encoding="utf-8")).get("bronze", {})
         self._bucket = str(bronze.get("bucket", ""))
@@ -45,6 +58,7 @@ class AudioCache:
             raise ValueError(f"object key outside prefix: {req.object_key}")
         target = self.root / f"{req.sha256}.{req.codec}"
         if target.is_file():
+            self._touch(target)
             return target, True
         tmp = self.root / f".{req.sha256}.{os.getpid()}.tmp"
         try:
@@ -59,13 +73,58 @@ class AudioCache:
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
+        self._touch(target)
+        self.evict_if_needed(protected={target})
         return target, False
 
     def resolve(self, audio_id: str) -> Path:
         matches = sorted(self.root.glob(f"{audio_id}.*"))
         if not matches:
             raise FileNotFoundError(f"audio not cached: {audio_id}")
+        self._touch(matches[0])
         return matches[0]
+
+    def evict_if_needed(self, *, protected: set[Path] | None = None) -> int:
+        """Evict least-recently-used cached audio files until total size <= ``max_bytes``."""
+
+        if self.max_bytes <= 0:
+            return 0
+        keep = {p.resolve() for p in (protected or ())}
+        evicted = 0
+        with self._lock:
+            entries: list[tuple[float, int, Path]] = []
+            total = 0
+            for path in self.root.iterdir():
+                if not path.is_file() or path.name.startswith("."):
+                    continue
+                try:
+                    stat = path.stat()
+                except FileNotFoundError:
+                    continue
+                total += stat.st_size
+                entries.append((stat.st_mtime, stat.st_size, path))
+            if total <= self.max_bytes:
+                return 0
+            entries.sort(key=lambda item: item[0])
+            for _mtime, size, path in entries:
+                if total <= self.max_bytes:
+                    break
+                if path.resolve() in keep:
+                    continue
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    continue
+                total -= size
+                evicted += 1
+        return evicted
+
+    @staticmethod
+    def _touch(path: Path) -> None:
+        try:
+            os.utime(path, None)
+        except OSError:
+            pass
 
 
 def decode_crop_file(source: Path, *, start_s: float, end_s: float) -> Path:
