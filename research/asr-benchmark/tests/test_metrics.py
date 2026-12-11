@@ -6,7 +6,9 @@ from asr_benchmark.metrics import normalize_reading_ja, normalize_surface_ja
 
 
 def test_surface_nfkc_case_and_punctuation_stripping() -> None:
-    assert normalize_surface_ja("ＡＩって、すご〜い！！") == "aiってすごい"
+    assert normalize_surface_ja("ＡＩって、すご〜い！！") == "aiってすごーい"
+    assert normalize_surface_ja("や～い！や～い！") == "やーいやーい"
+    assert normalize_surface_ja("2501～2505") == "25012505"
     assert normalize_surface_ja("AIってすごい") == "aiってすごい"
     assert normalize_surface_ja("魔法少女ミラクル☆ルナ") == "魔法少女ミラクルルナ"
 
@@ -48,3 +50,15 @@ def test_reading_unifies_orthographic_variants_and_particles() -> None:
     h1, _, _, _ = normalize_reading_ja("橋")
     h2, _, _, _ = normalize_reading_ja("箸")
     assert h1 == h2
+
+    n1, _, _, _ = normalize_reading_ja("2人とも")
+    n2, _, _, _ = normalize_reading_ja("二人とも")
+    assert n1 == n2
+
+    t1, _, _, _ = normalize_reading_ja("午前1時20分")
+    t2, _, _, _ = normalize_reading_ja("午前一時二十分")
+    assert t1 == t2
+
+    m1, _, _, _ = normalize_reading_ja("5万円")
+    m2, _, _, _ = normalize_reading_ja("五万円")
+    assert m1 == m2

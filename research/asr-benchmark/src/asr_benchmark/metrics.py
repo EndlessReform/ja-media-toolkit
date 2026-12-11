@@ -15,20 +15,37 @@ import unicodedata
 from fugashi import Tagger
 import jaconv
 import jiwer
+import kanjize
 
 _NUMERAL_RE = re.compile(r"[\d一二三四五六七八九十百千万億]")
 _LATIN_RE = re.compile(r"[a-zA-Z]")
+_KANA_TILDE_RE = re.compile(r"(?<=[ぁ-んァ-ヶー])[～〜~]+")
+_ARABIC_INT_RE = re.compile(r"\d+")
+
+
+def _replace_arabic_with_kanji(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    if len(raw) > 8 or (len(raw) > 1 and raw.startswith("0")):
+        return raw
+    val = int(raw)
+    if val == 0:
+        return "ゼロ"
+    try:
+        return kanjize.number2kanji(val)
+    except (ValueError, OverflowError):
+        return raw
 
 
 def normalize_surface_ja(text: str) -> str:
     """Primary Surface CER normalizer: NFKC, lowercase, strip M/S/P and whitespace.
 
-    Preserves Japanese letters, digits, prolonged sound mark (ー), iteration mark (々),
-    and small kana (っ/ゃ/ゅ/ょ/ぁ...). Does NOT delete parenthesized text because
-    Gold v1 already strips non-speech subtitle annotations at compile time.
+    Maps kana-adjacent Japanese wave dashes (～/〜) to the standard prolonged sound
+    mark (ー) before NFKC so expressive elongation matches ー rather than being
+    deleted. Preserves Japanese letters, digits, ー, 々, and small kana (っ/ゃ/...).
     """
 
-    nfkc = unicodedata.normalize("NFKC", text).lower()
+    pre = _KANA_TILDE_RE.sub("ー", text)
+    nfkc = unicodedata.normalize("NFKC", pre).lower()
     kept = []
     for ch in nfkc:
         if ch.isspace():
@@ -57,12 +74,14 @@ def normalize_reading_ja(text: str) -> tuple[str, int, int, list[str]]:
     if not surface:
         return "", 0, 0, []
 
+    surface_for_g2p = _ARABIC_INT_RE.sub(_replace_arabic_with_kanji, surface)
+
     out_parts: list[str] = []
     oov_chars = 0
     total_chars = 0
     proper_nouns: list[str] = []
 
-    for tok in _get_tagger()(surface):
+    for tok in _get_tagger()(surface_for_g2p):
         surf = str(tok.surface)
         if not surf:
             continue
@@ -126,9 +145,14 @@ def score_predictions(slice_dir: Path, predictions_path: Path) -> dict[str, Any]
         if not line.strip():
             continue
         row = json.loads(line)
-        # Keep latest non-error prediction per segment_id
+        # Keep latest non-error prediction per segment_id; treat Alibaba NO_WORDS as empty hyp
         sid = str(row["segment_id"])
-        if sid not in preds or not row.get("error"):
+        err = str(row.get("error") or "")
+        if not err:
+            preds[sid] = row
+        elif "ASR_RESPONSE_HAVE_NO_WORDS" in err and (sid not in preds or preds[sid].get("error")):
+            preds[sid] = {**row, "hyp_text": "", "error": None}
+        elif sid not in preds:
             preds[sid] = row
 
     surf_all = EditCounts()

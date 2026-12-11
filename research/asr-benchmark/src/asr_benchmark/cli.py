@@ -12,6 +12,11 @@ from dotenv import load_dotenv
 from asr_benchmark.dataset import export_gold_slice
 from asr_benchmark.metrics import score_predictions
 from asr_benchmark.runner import run_model_rollout, slugify_model
+from asr_benchmark.triage import (
+    DEFAULT_DECISIONS_MODEL,
+    run_decisions_triage,
+    summarize_triage_jsonl,
+)
 
 
 def _repo_root() -> Path:
@@ -86,6 +91,34 @@ def _cmd_score(args: argparse.Namespace) -> None:
     print(f"\nSaved full summary + top-50 worst segments -> {out_json}")
 
 
+def _cmd_triage(args: argparse.Namespace) -> None:
+    slice_dir = _default_output_root() / "slices" / args.slice_name
+    runs_dir = _default_output_root() / "runs" / args.slice_name
+    triage_dir = _default_output_root() / "triage"
+    out_jsonl = triage_dir / f"{args.slice_name}-{args.tag}.jsonl"
+    only_ids = None
+    if args.segment_ids_file:
+        only_ids = {
+            ln.strip()
+            for ln in Path(args.segment_ids_file).read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        }
+    asyncio.run(
+        run_decisions_triage(
+            slice_dir,
+            runs_dir,
+            out_jsonl,
+            repo_root=_repo_root(),
+            model=args.model,
+            min_reading_cer=args.min_reading_cer,
+            only_segment_ids=only_ids,
+            concurrency=args.concurrency,
+        )
+    )
+    summary = summarize_triage_jsonl(out_jsonl)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
 def main() -> None:
     load_dotenv(_repo_root() / ".env", override=False)
 
@@ -116,6 +149,15 @@ def main() -> None:
     p_sc = sub.add_parser("score", help="Score all prediction JSONLs for a slice")
     p_sc.add_argument("--slice-name", required=True)
     p_sc.set_defaults(func=_cmd_score)
+
+    p_tr = sub.add_parser("triage", help="Classify error segments via OpenRouter Decisions API")
+    p_tr.add_argument("--slice-name", required=True)
+    p_tr.add_argument("--tag", default="census")
+    p_tr.add_argument("--model", default=DEFAULT_DECISIONS_MODEL)
+    p_tr.add_argument("--min-reading-cer", type=float, default=0.15)
+    p_tr.add_argument("--segment-ids-file", default=None)
+    p_tr.add_argument("--concurrency", type=int, default=12)
+    p_tr.set_defaults(func=_cmd_triage)
 
     args = parser.parse_args()
     args.func(args)
