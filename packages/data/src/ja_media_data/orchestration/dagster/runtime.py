@@ -57,6 +57,7 @@ class ProductRuntime(CanaryRuntime):
     repository: DuckLakeRepository | None = None
     lid_handoff: CeleryLidHandoff | None = None
     markers: MarkerStore | None = None
+    gold_artifacts: MarkerStore | None = None
     _documents: tuple[BronzeDocument, ...] | None = field(default=None, init=False)
 
     def corpus_documents(self) -> tuple[BronzeDocument, ...]:
@@ -92,6 +93,7 @@ def runtime_from_settings() -> Iterator[ProductRuntime]:
             repository=repository,
             lid_handoff=_lid_handoff(markers),
             markers=markers,
+            gold_artifacts=_gold_artifact_store(settings),
         )
 
 
@@ -130,6 +132,16 @@ def hardcoded_runtime_resource(runtime: ProductRuntime) -> dg.ResourceDefinition
 def _marker_store(settings) -> MarkerStore | None:
     """Build the S3 staging marker store from DuckLake storage settings."""
 
+    return _s3_prefix_store(settings, prefix=f"worker-staging/{settings.environment}")
+
+
+def _gold_artifact_store(settings) -> MarkerStore | None:
+    """Build the durable S3 Gold artifact store from DuckLake storage settings."""
+
+    return _s3_prefix_store(settings, prefix=f"gold/{settings.environment}")
+
+
+def _s3_prefix_store(settings, *, prefix: str) -> MarkerStore | None:
     configured = settings.ducklake
     bucket = urlsplit(configured.data_path).netloc
     if not bucket or not configured.s3_endpoint_url:
@@ -137,7 +149,7 @@ def _marker_store(settings) -> MarkerStore | None:
     return MarkerStore(
         endpoint_url=configured.s3_endpoint_url,
         bucket=bucket,
-        prefix=f"worker-staging/{settings.environment}",
+        prefix=prefix,
         region=configured.s3_region,
         addressing_style="path",
         access_key_id=configured.s3_access_key_id or "",

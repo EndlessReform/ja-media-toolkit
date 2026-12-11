@@ -264,7 +264,7 @@ bypassing Celery/RabbitMQ entirely.
    - **`no_usable_subtitle`: `509`** (`479` no Kitsunekko files; `30` Gate 1
      `span_exceeds_audio`).
 
-### Phase 3.2 — Preprocessing Hygiene, Episode-Matching Guard, and Kana-SFX Policy (**NEXT**)
+### Phase 3.2 — Preprocessing Hygiene, Episode-Matching Guard, and Kana-SFX Policy (**DONE — `ce1d1e0`, `6b7b3a3`**)
 
 Human spot-listening on borderline `accepted` episodes (`anilist-348-e2`,
 `anilist-16498-e8`, `anilist-21711-e5`) plus a full-corpus DuckDB audit across all
@@ -328,18 +328,28 @@ pre-Gold issues:
      only tripped `max_contiguous_outlier_run = 8–11` on OP/ED lyrics before deciding
      whether to trim/exclude OP/ED runs or keep them out of Gold v1.
 
-### Phase 4 — Post-Phase-3 Hardening & Gold Promotion
-1. **Pass-2 fallback (~5–10% of episodes):** For Pass-1 `local_mad_s` failures, retry
-   with segmented 3–5 min overlapping chunks and/or Kitsunekko candidate #2; quarantine
-   remaining failures (~2–5%).
-2. **Cue-level outlier handling (~2–5% of cues):** Flag high local-residual cues
-   (`|Δ_i - local_median_Δ|`) as `low_confidence` or optionally run batched `±15 s`
-   tight-window re-alignment via `/align/batch`.
-3. **Human listening calibration:** Spot-listen to ~20–30 stratified episodes (~100 cues)
-   across `local_mad_s` bands (SRT, rescued ASS, piecewise cuts, borderline MAD, outlier
-   cues) before promoting Silver to Gold `canonical_aligned_subtitles`.
-4. **Optional LLM text polish (decoupled from timing):** Layer nuanced vocalization/SFX
-   text cleanup later if needed for mining/Anki without re-running alignment.
+### Phase 4 — Gold v1 (`canonical_aligned_subtitles`, **DONE**)
+- **Contract (model-agnostic episode grain):** Added DuckLake migration
+  `011_canonical_aligned_subtitles.sql` and Dagster asset `canonical_aligned_subtitles`
+  (`gold-aligned-v1` promoted from `cohere-transcribe-2-pass2-v3`). Each row points to
+  two durable S3 artifacts per episode (`gold/dev/canonical-aligned-subtitles/gold-aligned-v1/<canonical_id>.{srt,json}`):
+  a human-consumable `.srt` and a cue-grain `.json` manifest carrying per-cue
+  `benchmark_eligible` (`flags == ''`, `|local_residual_s| <= 0.5 s`,
+  `0.4 <= dur <= 15.0 s`, `1.5 <= chars/s <= 20.0`, `not is_series_repeat` across
+  `>= 3` episodes of the same series, plus stray `≫`/`≪` and unclosed `((` cleanup).
+- **Model-configurable ASR windowing:** `build_asr_segments()` in
+  `packages/data/src/ja_media_data/products/canonical_aligned_subtitles/segments.py`
+  greedily merges contiguous `benchmark_eligible` cues up to any model's `max_segment_s`
+  (e.g. `28 s` Whisper, `35 s` Cohere, `None` for 1:1 cues) without baking windowing
+  into durable Gold.
+- **Materialized DEV Gold v1 splits (`1,153` episodes, `80` series, `330,243` clean cues,
+  `196.98` hours of aligned speech, `0` series leakage across splits):**
+  - `train`: `904` eps (`69` series; `831` `.srt` / `73` `.ass`), `259,151` cues, `152.11 h` (`0.039 s` med MAD)
+  - `val`: `124` eps (`5` series; `112` `.srt` / `12` `.ass`), `32,727` cues, `21.66 h`
+  - `test`: `125` eps (`6` series; `113` `.srt` / `12` `.ass`), `38,365` cues, `23.21 h` (`0.047 s` med MAD)
+- **Deferred follow-ups (non-blocking):** audio-level OP/ED fingerprinting (needed only
+  for full-episode long-form ASR), *Big Windup* S2 (`anilist-2159`) binding override, and
+  optional LLM polish on the `~7%` flagged Silver cues.
 
 ## Open Design Decisions to Confirm Later
 

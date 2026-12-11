@@ -58,15 +58,21 @@ class MarkerStore:
             raise
         return response["Body"].read().decode()
 
-    def write_text(self, key: str, body: str) -> None:
-        """Write one deterministic JSON marker."""
+    def write_text(
+        self,
+        key: str,
+        body: str,
+        *,
+        content_type: str = "application/json",
+    ) -> None:
+        """Write one deterministic UTF-8 text object under this store's prefix."""
 
         self._validate_key(key)
         self._client.put_object(
             Bucket=self.bucket,
             Key=key,
-            Body=body.encode(),
-            ContentType="application/json",
+            Body=body.encode("utf-8"),
+            ContentType=content_type,
         )
 
     def list_keys(self, subprefix: str = "") -> set[str]:
