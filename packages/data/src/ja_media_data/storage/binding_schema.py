@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 import psycopg
 from psycopg import sql
@@ -19,9 +20,19 @@ DEFAULT_CONTROL_SCHEMA = "ja_media_control"
 
 
 def postgres_url_for_psycopg(value: str) -> str:
-    """Normalize the configured PostgreSQL URL for psycopg."""
+    """Normalize and percent-encode userinfo in the PostgreSQL URL for psycopg."""
 
-    return value.replace("postgresql+psycopg://", "postgresql://", 1)
+    normalized = value.replace("postgresql+psycopg://", "postgresql://", 1)
+    if "://" in normalized and "@" in normalized:
+        scheme, raw = normalized.split("://", 1)
+        auth, target = raw.rsplit("@", 1)
+        if ":" in auth:
+            raw_user, raw_password = auth.split(":", 1)
+            return (
+                f"{scheme}://{quote(unquote(raw_user), safe='')}:"
+                f"{quote(unquote(raw_password), safe='')}@{target}"
+            )
+    return normalized
 
 
 def apply_postgres_schema(

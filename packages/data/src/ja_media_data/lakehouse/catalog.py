@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import duckdb
 import psycopg
@@ -82,6 +82,15 @@ class _PostgresTarget:
 
 def _parse_postgres_url(value: str) -> _PostgresTarget:
     normalized = value.replace("postgresql+psycopg://", "postgresql://", 1)
+    if "://" in normalized and "@" in normalized:
+        scheme, raw = normalized.split("://", 1)
+        auth, target = raw.rsplit("@", 1)
+        if ":" in auth:
+            raw_user, raw_password = auth.split(":", 1)
+            normalized = (
+                f"{scheme}://{quote(unquote(raw_user), safe='')}:"
+                f"{quote(unquote(raw_password), safe='')}@{target}"
+            )
     parsed = urlsplit(normalized)
     if parsed.scheme not in {"postgres", "postgresql"}:
         raise ValueError("catalog URL must be PostgreSQL")

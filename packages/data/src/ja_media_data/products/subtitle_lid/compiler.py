@@ -10,7 +10,7 @@ from ja_media_core.subtitle_lid import (
     SubtitleLanguageIdConfig,
     analyze_subtitle_language,
 )
-from ja_media_core.transcripts import parse_ass, parse_srt
+from ja_media_core.transcripts import parse_subtitle
 
 from ja_media_data.products.identities import fingerprint
 from ja_media_data.products.subtitle_lid.models import SubtitleLanguageResult
@@ -60,13 +60,8 @@ def _analyze(
 ) -> SubtitleLanguageResult:
     key = str(row[5])
     text = store.read_text(key)
-    codec = str(row[6] or "").casefold()
-    if key.casefold().endswith(".srt"):
-        cues = parse_srt(text, source_path=key)
-    elif codec in {"ass", "ssa"}:
-        cues = parse_ass(text, source_path=key)
-    else:
-        cues = parse_srt(text, source_path=key)
+    codec = str(row[6] or "")
+    cues = parse_subtitle(text, codec=codec, source_path=key)
     analysis = analyze_subtitle_language(cues, config=config, detector=detector)
     return SubtitleLanguageResult(
         str(row[0]),

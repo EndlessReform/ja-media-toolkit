@@ -1,0 +1,33 @@
+[project]
+name = "qwen3-distribution-review"
+version = "0.0.1"
+description = "Disposable review tooling for the forced-alignment distribution experiment"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.141.1",
+    "forced-alignment-retiming",
+    "httpx>=0.28.1",
+    "ja-media-core",
+    "nagisa>=0.3.0",
+    "numpy>=2.5.2",
+    "pillow>=12.3.0",
+    "srt-cleaning-survey",
+    "uvicorn>=0.52.4",
+]
+
+[project.scripts]
+qwen3-distribution-review = "qwen3_distribution_review.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.uv.sources]
+ja-media-core = { path = "../../packages/core", editable = true }
+forced-alignment-retiming = { path = "../forced-alignment-retiming", editable = true }
+srt-cleaning-survey = { path = "../srt-cleaning-survey", editable = true }

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Forced Alignments{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>Forced Alignment Triage</h1>
+  <div class="stat-strip" style="display:flex;gap:1.5rem;flex-wrap:wrap;margin:0.75rem 0 1rem;">
+    <div><strong>Episodes:</strong> {{ summary.total_episodes }}</div>
+    <div><strong>Accepted:</strong> {{ summary.accepted }}</div>
+    <div><strong>Needs fallback:</strong> {{ summary.needs_fallback }}</div>
+    <div><strong>No usable sub:</strong> {{ summary.no_usable_subtitle }}</div>
+    <div><strong>Failed:</strong> {{ summary.failed }}</div>
+    <div><strong>Accepted med MAD:</strong> {{ "%.3fs"|format(summary.median_accepted_mad_s) if summary.median_accepted_mad_s is not none else "—" }}</div>
+    <div><strong>Total cues:</strong> {{ summary.total_cues }}</div>
+  </div>
+
+  <form method="get" action="/operator/alignments" style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center;margin-bottom:1rem;">
+    <label>Status
+      <select name="status">
+        {% for opt in ["all", "needs_fallback", "accepted", "no_usable_subtitle", "failed"] %}
+        <option value="{{ opt }}" {% if filters.status == opt %}selected{% endif %}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Ext
+      <select name="source_ext">
+        {% for opt in ["all", "srt", "ass", "ssa"] %}
+        <option value="{{ opt }}" {% if filters.source_ext == opt %}selected{% endif %}>{{ opt }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Series ID
+      <input type="text" name="series_id" value="{{ filters.series_id }}" placeholder="e.g. 57" style="width:6rem;">
+    </label>
+    <label>Sort
+      <select name="sort">
+        <option value="mad_desc" {% if filters.sort == "mad_desc" %}selected{% endif %}>Worst MAD first</option>
+        <option value="inlier_asc" {% if filters.sort == "inlier_asc" %}selected{% endif %}>Lowest inlier % first</option>
+        <option value="series" {% if filters.sort == "series" %}selected{% endif %}>Series / Episode</option>
+      </select>
+    </label>
+    <button type="submit">Apply</button>
+  </form>
+
+  <table class="data-table" style="width:100%;border-collapse:collapse;">
+    <thead>
+      <tr>
+        <th style="text-align:left;">Episode</th>
+        <th style="text-align:left;">Ext</th>
+        <th style="text-align:left;">Status</th>
+        <th style="text-align:right;">Local MAD</th>
+        <th style="text-align:right;">Inlier 1s</th>
+        <th style="text-align:right;">Med Offset</th>
+        <th style="text-align:right;">Cues</th>
+        <th style="text-align:left;">Reason</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for ep in episodes %}
+      <tr>
+        <td><a href="/operator/alignments/{{ ep.canonical_id }}">anilist-{{ ep.series_id }}-e{{ ep.episode }}</a></td>
+        <td>{{ ep.source_ext or "—" }}</td>
+        <td><strong>{{ ep.status }}</strong></td>
+        <td style="text-align:right;">{{ "%.3fs"|format(ep.local_mad_s) if ep.local_mad_s is not none else "—" }}</td>
+        <td style="text-align:right;">{{ "%.1f%%"|format(ep.local_inlier_ratio_1s * 100) if ep.local_inlier_ratio_1s is not none else "—" }}</td>
+        <td style="text-align:right;">{{ "%+.2fs"|format(ep.median_offset_s) if ep.median_offset_s is not none else "—" }}</td>
+        <td style="text-align:right;">{{ ep.cue_count }}</td>
+        <td>{{ ep.reason }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8">No forced-alignment rows match the current filter.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

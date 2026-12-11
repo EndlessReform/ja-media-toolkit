@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import time
 
 from ja_media_core.subtitle_lid import analyze_subtitle_language
-from ja_media_core.transcripts import parse_ass, parse_srt
+from ja_media_core.transcripts import parse_subtitle
 
 from ja_media_data.products.identities import fingerprint
 from ja_media_data.storage.bronze import BronzeStore
@@ -43,13 +43,7 @@ def execute_lid_item(
 
     started = time.monotonic()
     text = bronze.read_text(request.source.key, expected_etag=request.source.etag)
-    codec = (request.codec or "").casefold()
-    if request.source.key.casefold().endswith(".srt"):
-        cues = parse_srt(text, source_path=request.source.key)
-    elif codec in {"ass", "ssa"}:
-        cues = parse_ass(text, source_path=request.source.key)
-    else:
-        cues = parse_srt(text, source_path=request.source.key)
+    cues = parse_subtitle(text, codec=request.codec, source_path=request.source.key)
     analysis = analyze_subtitle_language(cues, config=request.recipe_parameters)
     output_fingerprint = fingerprint(
         request.subtitle_input_id,

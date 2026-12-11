@@ -39,6 +39,8 @@ ASSET_TARGETS = {
     "canonical_episode_inputs": "canonical_inputs",
     "canonical_subtitle_inputs": "canonical_inputs",
     "subtitle_language_results": "subtitle_lid",
+    "forced_alignment_episodes": "forced_alignments",
+    "forced_alignment_cues": "forced_alignments",
 }
 
 
@@ -248,21 +250,29 @@ def _resolve_selection(
             "snapshot_id": args.snapshot,
         }
     row = connection.execute(
-        """SELECT materialization_id, snapshot_id, computed_at
+        """SELECT materialization_id, scope, snapshot_id, computed_at
              FROM materializations
             WHERE target = ? AND scope = 'corpus' AND snapshot_id IS NOT NULL
             ORDER BY computed_at DESC, materialization_id DESC LIMIT 1""",
         [expected],
     ).fetchone()
     if row is None:
+        row = connection.execute(
+            """SELECT materialization_id, scope, snapshot_id, computed_at
+                 FROM materializations
+                WHERE target = ? AND scope = 'items' AND snapshot_id IS NOT NULL
+                ORDER BY computed_at DESC, materialization_id DESC LIMIT 1""",
+            [expected],
+        ).fetchone()
+    if row is None:
         raise SystemExit(f"no committed materialization found for target {expected}")
     return {
         "selection": "latest",
         "target": expected,
-        "scope": "corpus",
+        "scope": str(row[1]),
         "materialization_id": str(row[0]),
-        "snapshot_id": int(row[1]),
-        "computed_at": str(row[2]),
+        "snapshot_id": int(row[2]),
+        "computed_at": str(row[3]),
     }
 
 

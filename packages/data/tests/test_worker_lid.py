@@ -85,6 +85,49 @@ def test_lid_item_writes_and_reuses_one_strict_marker() -> None:
     ) == first
 
 
+def test_lid_item_parses_ass_by_extension_when_codec_missing() -> None:
+    class FakeAssBronze:
+        bucket = "bronze"
+
+        def read_text(self, key: str, *, expected_etag: str | None = None) -> str:
+            return "\n".join(
+                [
+                    "[Events]",
+                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+                    "Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,これは日本語の字幕です。",
+                    "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,今日もいい天気ですね。",
+                    "Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,一緒に学校へ行きましょう。",
+                    "Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,明日の予定を教えてください。",
+                    "Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,本当にありがとうございました。",
+                ]
+            )
+
+    envelope = WorkEnvelope(
+        request_id="req-ass",
+        campaign_run_id="run-1",
+        step_key="subtitle_lid",
+        attempt=1,
+        requested_at=datetime.now(UTC),
+        payload=SubtitleLidRequest(
+            subtitle_input_id="subtitle-ass",
+            source=ObjectRef(
+                bucket="bronze",
+                key="audio/anime/bronze/1/subs/episode.ass",
+                etag="ass-etag",
+            ),
+            codec=None,
+            input_fingerprint="input-ass",
+            recipe_revision="subtitle-script-fasttext-v1",
+            staging_bucket="staging",
+            staging_prefix="worker-staging/dev",
+        ),
+    )
+
+    result = execute_lid_item(envelope, bronze=FakeAssBronze(), markers=FakeMarkers())
+    assert result.result.language == "japanese"
+    assert result.result.script_metrics.japanese_script_characters > 0
+
+
 def test_worker_profile_composes_only_documented_files(tmp_path) -> None:
     profiles = tmp_path / "profiles.toml"
     config = tmp_path / "config.local.toml"

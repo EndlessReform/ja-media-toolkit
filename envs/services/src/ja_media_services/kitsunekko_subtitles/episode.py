@@ -60,10 +60,17 @@ def runtime_episode_numbers(filename: str) -> tuple[int, ...]:
 
 
 def matches_runtime_episode(file: dict[str, Any], episode_number: int) -> bool:
-    """Return whether a subtitle row's filename belongs to the requested episode."""
+    """Return whether a subtitle row belongs to the requested episode.
+
+    Prefer the indexed ``episode_local`` column when present so PTN cannot
+    mis-parse digits inside CRC32 release hashes (e.g. ``[E23AD666]`` -> ep 23).
+    """
 
     if episode_number <= 0:
         return False
+    indexed = _positive_int(file.get("episode_local"))
+    if indexed is not None:
+        return indexed == episode_number
     return episode_number in runtime_episode_numbers(str(file["filename"]))
 
 
