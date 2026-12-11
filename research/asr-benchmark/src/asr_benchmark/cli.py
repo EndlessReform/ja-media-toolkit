@@ -36,6 +36,7 @@ def _cmd_export(args: argparse.Namespace) -> None:
         max_segment_s=args.max_segment_s,
         max_gap_s=args.max_gap_s,
         pad_s=args.pad_s,
+        splice_silence_s=args.splice_silence_s,
         audio_format=args.audio_format,
     )
 
@@ -132,6 +133,7 @@ def main() -> None:
     p_exp.add_argument("--max-segment-s", type=float, default=28.0)
     p_exp.add_argument("--max-gap-s", type=float, default=2.0)
     p_exp.add_argument("--pad-s", type=float, default=0.15)
+    p_exp.add_argument("--splice-silence-s", type=float, default=None)
     p_exp.add_argument("--audio-format", default="wav", choices=["wav", "flac"])
     p_exp.set_defaults(func=_cmd_export)
 

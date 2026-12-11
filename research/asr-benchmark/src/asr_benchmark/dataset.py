@@ -22,6 +22,8 @@ from ja_media_data.products.canonical_aligned_subtitles.models import (
 from ja_media_data.products.canonical_aligned_subtitles.segments import build_asr_segments
 from ja_media_data.settings import get_settings
 
+from asr_benchmark.splicer import build_stitched_super_segments, render_stitched_clip
+
 
 @dataclass(frozen=True)
 class BenchmarkSegmentRecord:
@@ -134,6 +136,7 @@ def export_gold_slice(
     max_segment_s: float = 28.0,
     max_gap_s: float = 2.0,
     pad_s: float = 0.15,
+    splice_silence_s: float | None = None,
     audio_format: str = "wav",
     gold_recipe_version: str = GOLD_SUBTITLES_RECIPE_VERSION,
 ) -> Path:
@@ -211,6 +214,62 @@ def export_gold_slice(
                 )
                 for c in manifest_json["cues"]
             ]
+            if splice_silence_s is not None:
+                stitched = build_stitched_super_segments(
+                    cues,
+                    max_segment_s=max_segment_s,
+                    inner_max_gap_s=max_gap_s,
+                    pad_s=pad_s,
+                    splice_silence_s=splice_silence_s,
+                    audio_duration_s=ep["audio_duration_s"],
+                )
+                if not stitched:
+                    continue
+                ep_clip_dir = clips_root / cid
+                needed_st = [
+                    ss for ss in stitched
+                    if not (ep_clip_dir / f"seg_{ss.segment_index:04d}.{audio_format}").is_file()
+                ]
+                if needed_st:
+                    raw_ext = Path(str(ep["audio_object_key"])).suffix or ".bin"
+                    raw_path = tmp / f"{cid}{raw_ext}"
+                    bronze_s3.download_file(str(ep["audio_object_bucket"]), str(ep["audio_object_key"]), str(raw_path))
+                    try:
+                        for ss in needed_st:
+                            render_stitched_clip(
+                                raw_path,
+                                ep_clip_dir / f"seg_{ss.segment_index:04d}.{audio_format}",
+                                super_seg=ss,
+                                splice_silence_s=splice_silence_s,
+                                audio_format=audio_format,
+                            )
+                    finally:
+                        raw_path.unlink(missing_ok=True)
+                for ss in stitched:
+                    records.append(
+                        BenchmarkSegmentRecord(
+                            segment_id=f"{cid}:seg_{ss.segment_index:04d}",
+                            canonical_id=cid,
+                            series_id=str(ep["series_id"]),
+                            episode=str(ep["episode"]),
+                            split=str(ep["split"]),
+                            source_ext=str(ep["source_ext"]),
+                            start_s=ss.spans[0].start_s,
+                            end_s=ss.spans[-1].end_s,
+                            duration_s=ss.duration_s,
+                            cue_count=ss.cue_count,
+                            ref_text=ss.text,
+                            clip_relpath=f"clips/{cid}/seg_{ss.segment_index:04d}.{audio_format}",
+                            audio_format=audio_format,
+                        )
+                    )
+                print(
+                    f"  [{idx:3d}/{len(episodes)}] {cid} ({ep['series_id']}, .{ep['source_ext']}): "
+                    f"{len(stitched)} stitched segments ({sum(s.duration_s for s in stitched)/60:.1f} min)",
+                    flush=True,
+                )
+                continue
+
             segments = build_asr_segments(
                 cues,
                 max_segment_s=max_segment_s,

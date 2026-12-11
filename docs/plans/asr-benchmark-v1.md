@@ -142,3 +142,49 @@ Executed on `15` stratified `val` episodes (`3` per series, `1,143` segments, `3
 
 - **180-segment error taxonomy (`3 × 60` stratified batches):** Rollout-affecting border/reference issues account for only `~1.7%` severe + `~2.7%` minor edge words; anime proper nouns are the #1 moderate error source (`37%` of Batch 2, `40%` of Batch 3 Surface→Reading gap), confirming both full-`val` readiness and Round 2 AniList character-name hotword biasing as the next high-value experiment.
 
+---
+
+## 10. Stage B Context-Window Ablation & Self-Hosted `cohere-transcribe-2.0-vllm` Design
+
+### 10.1 Motivation: Short-Clip OOD Hypothesis
+In `val-full` (`9,555` segments at `max_segment_s=28 s, max_gap_s=2.0 s`), **`921 / 2,339` (`39.4%`)** of all error segments and **`415 / 723` (`57.4%`)** of all-3-model failures are **`< 3.0 s`** clips (isolated single cues separated by `> 2.0 s` silence or next to an ineligible cue). Feeding naked `1–3 s` clips strips acoustic speaker calibration and linguistic context, triggering `ASR_RESPONSE_HAVE_NO_WORDS` drops on Qwen-3.1 and entity/word confusions across all models.
+
+### 10.2 Context-Window Ablation Matrix (on `val-smoke-15`, `15` Episodes)
+Compare four windowing regimes on the **exact same 15 episodes** before running hotwords or touching `test`:
+
+| Arm | Strategy | `max_segment_s` | `max_gap_s` | Trade-off |
+|---|---|---:|---:|---|
+| **W0 (baseline)** | Contiguous eligible spans (current) | `28 s` | `2.0 s` | Many isolated `<3 s` clips; zero cross-gap audio |
+| **W1 (natural 60 s)** | Contiguous eligible spans, relaxed gap | `60 s` | `6.0 s` | Absorbs normal dramatic pauses; still splits on ineligible cues (OP/EDs) |
+| **W2 (natural 120 s)** | Contiguous eligible spans, long context | `120 s` | `10.0 s` | Tests whether long-context models (MAI-2.5, Qwen-3.1, Cohere-2) improve on multi-minute turns |
+| **W3 (stitched 60 s)** | Concatenate eligible cues across skipped gaps with `0.4 s` silence splice | `60 s` | ∞ (splice) | Eliminates `<3 s` clips and dead space/OP-EDs completely; introduces synthetic scene-cut splices |
+
+- **Audio limit check per model:** Verify each provider's max clip duration (`cohere-transcribe-2.0-vllm` supports up to `4,000 s` via `VLLM_MAX_AUDIO_DECODE_DURATION_S`; MAI-2.5 and Qwen-3.1 Flash support multi-minute audio; `W1`/`W3` at `60 s` are universally safe).
+- **Cost:** Self-hosted Cohere-2 = **`$0`** across all 4 arms; MAI-2.5 + Qwen-3.1 Flash across `W1` + `W2` + `W3` on `val-smoke-15` = **`~$1.15` total** (`~$0.38/arm`).
+
+### 10.3 Self-Hosted `cohere-transcribe-2.0-vllm` System Design (`deploy/cohere-transcribe-2-vllm/`)
+
+Running `CohereLabs/cohere-transcribe-2.0-vllm` locally on the RTX 5090 (`<gpu-host>`) eliminates OpenRouter spend for Cohere ablations (`$0`, `~1–3 min` for full `27 h` `val`), unlocks `verbatim` vs. `clean` mode, and allows decoding-parameter tests (e.g., `repetition_penalty` to suppress `series 9513` loops).
+
+```text
+research/asr-benchmark (local laptop or <gpu-host>)
+   │  POST http://<gpu-host>:8012/v1/audio/transcriptions (multipart WAV/FLAC)
+   │  asr-bench run --transport openai --endpoint-url http://<gpu-host>:8012/v1/audio/transcriptions
+   ▼
+Docker Container: cohere-transcribe-2-vllm (image: vllm/vllm-openai:cohere-asr-v2)
+   • Port: 0.0.0.0:8012 -> 8000 (avoids :8010 forced-alignment adapter & :8080 gateway)
+   • Volume: ~/.cache/huggingface -> /root/.cache/huggingface (reuses downloaded weights)
+   • VRAM policy: on-demand profile (stop :8010 aligner during heavy ASR runs, OR
+     --gpu-memory-utilization 0.65 to coexist with the ~4.1 GiB :8010 aligner on 32 GiB 5090)
+   • Flags: --served-model-name cohere-transcribe-2 --trust-remote-code
+     --max-num-seqs 256 --max-num-batched-tokens 16384
+     -e VLLM_USE_V2_MODEL_RUNNER=1 -e VLLM_MAX_AUDIO_PREPROCESS_WORKERS=3
+```
+
+- **Ownership & deployment boundary:** Lives as a hermetic `deploy/cohere-transcribe-2-vllm/compose.yaml` + `README.md` (mirroring `deploy/qwen3-forced-aligner-vllm/`), keeping container startup/shutdown user-owned on `<gpu-host>`.
+- **Zero harness rewrite:** `research/asr-benchmark/src/asr_benchmark/runner.py` already supports `--transport openai --endpoint-url ...` multipart uploads; the only small additions are:
+  1. Optional `--splice-silence-s` mode in `dataset.py` for **Arm W3 (stitched super-segments)**.
+  2. Optional `--extra-form` / decoding kwargs (`repetition_penalty`) in `runner.py` for local vLLM ablations.
+- **Measured vs. assumed:** Short-clip error concentration (`39.4%` of all errors, `57.4%` of all-3-fails are `< 3 s`) is measured on `val-full`. Whether `60 s / 120 s` natural or stitched context lowers Reading CER—and whether `repetition_penalty` kills Cohere's `9513` loops—are hypotheses to measure in Stage B.
+
+
