@@ -35,7 +35,7 @@ Because chunking happens inside the processor before global forced alignment, th
 
 ## Measured Results
 
-All Cohere runs below executed on a single RTX 5090 (`melchior-1:8010`) on raw
+All Cohere runs below executed on a single RTX 5090 (`<gpu-host>:8010`) on raw
 unseparated audio from DEV Bronze S3.
 
 ### 1. Crop-Edge Benchmark (`corpus-slice-2026-08-22`, 216 requests)
@@ -143,7 +143,7 @@ cached `1,726 / 1,739` raw `.ass`/`.ssa` files locally (`871,443` cues across `6
   - External validity (`flash_lite` audits): `18 / 18` dropped cues from rescued series
     correctly dropped (`0` false positives); `0 / 18` bilingual leaks in kept cues.
 
-### 5. Cohere `/align/batch` Throughput Sweep (`melchior-1:8010`, RTX 5090)
+### 5. Cohere `/align/batch` Throughput Sweep (`<gpu-host>:8010`, RTX 5090)
 
 Tested `8` full ~24-minute episodes (`191.0 min` audio, `359` Cohere chunks, `8/8`
 cache hits) and `16 × 60 s` short crops:

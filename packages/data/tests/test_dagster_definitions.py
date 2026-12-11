@@ -30,6 +30,9 @@ EXPECTED_ASSETS = {
     "canonical_episode_inputs",
     "canonical_subtitle_inputs",
     "subtitle_language_results",
+    "forced_alignment_episodes",
+    "forced_alignment_cues",
+    "canonical_aligned_subtitles",
 }
 
 
