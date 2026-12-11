@@ -110,6 +110,8 @@ async def run_model_rollout(
     max_retries: int = 5,
     prompt: str | None = None,
     keyterms: list[str] | None = None,
+    prompt_by_series: dict[str, str] | None = None,
+    keyterms_by_series: dict[str, list[str]] | None = None,
     extra_form: dict[str, str] | None = None,
     limit_segments: int | None = None,
 ) -> Path:
@@ -154,6 +156,10 @@ async def run_model_rollout(
             t0 = time.perf_counter()
             raw: dict[str, Any] | None = None
 
+            seg_series = str(seg.get("series_id", ""))
+            seg_prompt = (prompt_by_series or {}).get(seg_series, prompt)
+            seg_keyterms = (keyterms_by_series or {}).get(seg_series, keyterms)
+
             async with sem:
                 for attempt in range(max_retries):
                     try:
@@ -166,8 +172,8 @@ async def run_model_rollout(
                                 clip_path=clip_path,
                                 audio_format=str(seg["audio_format"]),
                                 language=language,
-                                prompt=prompt,
-                                keyterms=keyterms,
+                                prompt=seg_prompt,
+                                keyterms=seg_keyterms,
                             )
                         else:
                             raw = await _transcribe_openai_multipart(
@@ -177,7 +183,7 @@ async def run_model_rollout(
                                 model=model,
                                 clip_path=clip_path,
                                 language=language,
-                                prompt=prompt,
+                                prompt=seg_prompt,
                                 extra_form=extra_form,
                             )
                         last_err = None

@@ -187,4 +187,40 @@ Docker Container: cohere-transcribe-2-vllm (image: vllm/vllm-openai:cohere-asr-v
   2. Optional `--extra-form` / decoding kwargs (`repetition_penalty`) in `runner.py` for local vLLM ablations.
 - **Measured vs. assumed:** Short-clip error concentration (`39.4%` of all errors, `57.4%` of all-3-fails are `< 3 s`) is measured on `val-full`. Whether `60 s / 120 s` natural or stitched context lowers Reading CER—and whether `repetition_penalty` kills Cohere's `9513` loops—are hypotheses to measure in Stage B.
 
+### 10.4 Stage B Measured Results & Backlog
+
+- **Local `cohere-transcribe-2.0-vllm` (`<gpu-host>:8012`, RTX 5090):**
+  - Throughput: `1,046×` RTF (`W0`, `conc=64`), `1,428×` RTF (`W1`, `conc=64`), `1,329×` RTF on full `val-full` (`26.87 h` in `72.8 s`, `$0`).
+  - Decoding levers (`val-smoke-15` + `val-full`): `frequency_penalty=0.3` beats `repetition_penalty` cleanly (`rep_pen` hurts normal recurring particles on clean series). On `val-full` (`W0`), `freq=0.3` dropped Cohere-2 from `13.37%` Surf / `7.39%` Read → **`12.15%` Surf / `6.21%` Read** (`-1.22 pp` / `-1.18 pp`, Insertions cut in half `2.40% → 1.25%`).
+- **Context-window + `htdemucs` vocal-separation ablation (`val-smoke-15`, `54,135` ref chars):**
+  - `W2 (120 s, gap=10 s)` degraded (`Ins 1.34% → 1.90%`) by bridging over uncaptioned subtitle gaps.
+  - `W3 (stitched 60 s, 0.4 s silence splice)` + `freq=0.3` is model-specific:
+    - **`qwen-3.1-flash`:** `11.57% / 5.46%` (`W0 raw`) → **`10.63% / 4.79%`** (`W3 raw`, `-0.94 pp` Surf / `-0.67 pp` Read); Demucs was a no-op (`10.71% / 4.83%`).
+    - **`mai-2.5`:** `10.07% / 4.44%` (`W0 raw`) → **`10.03% / 4.37%`** (`W3 demucs`, `-0.07 pp` Read combined).
+    - **`cohere-2` vLLM (`freq=0.3`):** `11.19% / 5.64%` (`W0 raw`) → `11.09% / 5.50%` (`W3 raw`) → **`10.84% / 5.17%`** (`W3 demucs`, `-0.33 pp` Read from Demucs once `freq=0.3` caps repetition loops).
+- **Stage B Backlog (deferred until after Stage C hotwords/context engineering):**
+  1. **Demucs optimization (for `$0` local Cohere-2 path):** Profile `htdemucs` (`~152×` RTF at `batch_size=1`, FP32, CPU `scipy.signal.resample_poly`); test GPU resampling (`torchaudio`), batching, and FP16/BF16 if local Cohere-2 remains a target runtime.
+  2. **Model-specific windowing:** Verify `MAI-2.5` `W3 raw` vs `W3 demucs` and `W1 (60 s)` vs `W3 (stitched 60 s)` once hotword biasing settles; confirm `qwen-3.1-flash` `W3 raw` on `val-full` (`$0.32`).
+  3. **Deterministic Gold v1.1 hygiene (before unlocking `test`):** Recompute `chars_per_s` on punctuation-stripped text, strip `[TV]`/`[TEL]`/`))((` tags and bilingual `.ass` English pairs.
+
+### 10.5 Stage C Hotwords, Demucs Profiling & Confidence-Routing Spike (Measured)
+
+- **Fast `htdemucs` on RTX 5090 (coexisting beside `cohere-transcribe-2-vllm`):**
+  - Profiling `25` clips (`20.5 min`) showed `91.1%` of wall time in `apply_model`'s serial `bs=1` FP32 loop (`7.3%` CPU resample); inside the model, `20.3%` was `native_group_norm` FP32 fallback and `16.2%` was `aten::copy_` dtype bouncing.
+  - Batched chunk inference (`bs=16`) + GPU resampling + native FP16 weights (keeping only complex STFT/iSTFT in FP32 and `crosstransformer` under autocast) + vocals-only `iSTFT` jumped throughput **`3.4×` lossless (`153× → 523×` RTF, `38.57 dB` SNR, `4.24 GB` VRAM)** and **`4.0–4.3×` (`614–662×` RTF)** at `overlap=0.10/0.05`.
+- **Per-series AniList hotwords (`val-smoke-15`, `W3 stitched 60 s`, `54,135` ref chars):**
+  - Local `cohere-transcribe-2.0-vllm` `hotwords` is a confirmed no-op (byte-for-byte identical output).
+  - `qwen-3.1-flash` rejects `keyterms` (`HTTP 400`) and `prompt` is a wash (`10.63% / 4.79%` → `10.60% / 4.86%`).
+  - **`microsoft/mai-transcribe-2.5` `keyterms`** (with `fugashi` surname/given-name expansion in `series_context.py`) dropped Surface CER to **`9.27%` (`W3 raw + keyterms`)** and **`9.16%` Surf / `4.14%` Read (`3.54%` Excl-`9513`) on `W3 demucs + keyterms`** at `$0` extra API cost (`$0.3460` = `~$0.29–$0.50/cour`).
+- **Cohere-2 Confidence-Routing Spike (`transformers` `output_scores=True` + `return_alignment_logits=True`):**
+  - Zero-parameter decoder `mean_entropy` achieves **`0.801` AUROC (`W0`, `0.802` Excl-`9513`)** and **`0.855` AUROC (`W3`, `0.812` Excl-`9513`)** for predicting `Read CER >= 10%`.
+  - On `W0`, escalating `10%` / `20%` / `30%` of audio duration by `mean_entropy` captures **`41%` / `57%` / `71%`** of the Cohere→MAI Reading CER gap (`5.64% → 5.11% / 4.90% / 4.72%`).
+  - Stock-vLLM `Raw-vs-Demucs CER` alone hits **`0.831` AUROC** on `W3` without modifying vLLM.
+  - **Open gaps from the spike (to address before patching vLLM or training a router):**
+    1. *Per-cue localization:* Features were aggregated per segment (`9 s` / `60 s`), not aligned per cue/sentence via `processor.align_word_timestamps`.
+    2. *True CTC-vs-Decoder alignment score:* Only clip-wide CTC entropy/non-blank averages were extracted, not forced-alignment CTC loss of the decoded tokens or localized boundary-peak vs. decoder-word deletion counts.
+    3. *Train/eval decode parity & external triggers:* Extractor ran greedy `transformers` (no `freq=0.3`), and zero-cost AniList phonetic-near-miss / UniDic OOV triggers were not yet combined with `mean_entropy`.
+
+
+
 
