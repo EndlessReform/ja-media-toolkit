@@ -44,6 +44,12 @@ def _cmd_export(args: argparse.Namespace) -> None:
 def _cmd_run(args: argparse.Namespace) -> None:
     slice_dir = _default_output_root() / "slices" / args.slice_name
     out_dir = _default_output_root() / "runs" / args.slice_name
+    extra_form: dict[str, str] = {}
+    for item in args.extra_form or []:
+        if "=" not in item:
+            raise SystemExit(f"--extra-form must be KEY=VALUE, got {item!r}")
+        k, v = item.split("=", 1)
+        extra_form[k.strip()] = v.strip()
     for model in args.model:
         preds_path = out_dir / f"{slugify_model(model)}.jsonl"
         asyncio.run(
@@ -56,6 +62,7 @@ def _cmd_run(args: argparse.Namespace) -> None:
                 language=args.language,
                 concurrency=args.concurrency,
                 prompt=args.prompt,
+                extra_form=extra_form or None,
                 limit_segments=args.limit_segments,
             )
         )
@@ -145,6 +152,12 @@ def main() -> None:
     p_run.add_argument("--language", default="ja")
     p_run.add_argument("--concurrency", type=int, default=8)
     p_run.add_argument("--prompt", default=None)
+    p_run.add_argument(
+        "--extra-form",
+        action="append",
+        default=None,
+        help="Extra multipart form field KEY=VALUE for OpenAI/vLLM endpoints (repeatable, e.g. frequency_penalty=0.3)",
+    )
     p_run.add_argument("--limit-segments", type=int, default=None)
     p_run.set_defaults(func=_cmd_run)
 

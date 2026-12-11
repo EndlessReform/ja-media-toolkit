@@ -79,6 +79,7 @@ async def _transcribe_openai_multipart(
     clip_path: Path,
     language: str,
     prompt: str | None = None,
+    extra_form: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     data: dict[str, str] = {
@@ -88,6 +89,8 @@ async def _transcribe_openai_multipart(
     }
     if prompt:
         data["prompt"] = prompt
+    if extra_form:
+        data.update(extra_form)
     mime = "audio/wav" if clip_path.suffix == ".wav" else "audio/flac"
     files = {"file": (clip_path.name, clip_path.read_bytes(), mime)}
     resp = await client.post(url, headers=headers, data=data, files=files)
@@ -107,6 +110,7 @@ async def run_model_rollout(
     max_retries: int = 5,
     prompt: str | None = None,
     keyterms: list[str] | None = None,
+    extra_form: dict[str, str] | None = None,
     limit_segments: int | None = None,
 ) -> Path:
     """Run one ASR model over all pending segments in ``slice_dir/manifest.jsonl``."""
@@ -174,6 +178,7 @@ async def run_model_rollout(
                                 clip_path=clip_path,
                                 language=language,
                                 prompt=prompt,
+                                extra_form=extra_form,
                             )
                         last_err = None
                         break
