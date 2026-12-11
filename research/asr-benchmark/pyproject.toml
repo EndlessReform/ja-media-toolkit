@@ -1,0 +1,32 @@
+[project]
+name = "asr-benchmark"
+version = "0.1.0"
+description = "Gold v1 Japanese ASR benchmark harness (Surface + Reading CER)"
+requires-python = ">=3.13"
+dependencies = [
+    "boto3>=1.44.23",
+    "fugashi>=1.5.2",
+    "httpx>=0.29.0",
+    "ja-media-core",
+    "ja-media-data",
+    "jaconv>=0.5.0",
+    "jiwer>=4.0.0",
+    "python-dotenv>=1.2.4",
+    "unidic-lite>=1.0.8",
+]
+
+[project.scripts]
+asr-bench = "asr_benchmark.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+ja-media-core = { path = "../../packages/core", editable = true }
+ja-media-data = { path = "../../packages/data", editable = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

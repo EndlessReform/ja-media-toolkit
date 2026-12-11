@@ -1,0 +1,144 @@
+# Design Proposal: Gold v1 Japanese ASR Benchmark (`research/asr-benchmark`)
+
+**Status:** Proposed (awaiting sign-off before implementation)  
+**Target Split:** `val` (`124` episodes, `5` series, `32,727` clean cues, `21.66 h` raw Gold speech / `~27 h` padded segments). The `test` split (`125` episodes, `6` series, `23.21 h`) remains strictly locked until normalization and preprocessing are frozen.
+
+---
+
+## 1. Problem Statement
+
+Gold v1 (`canonical_aligned_subtitles`, recipe `gold-aligned-v1`) now provides `196.98` hours of series-disjoint, forced-aligned Japanese anime audio and cleaned subtitle references (`1,153` episodes across `80` series). Before building downstream ASR or transcript-healing workflows, we need a reproducible baseline comparing leading local and API Japanese ASR models on real anime audio—while separating **true acoustic errors** from **benign Japanese orthographic variance** (`分かる`/`わかる`, `3人`/`三人`), **anime proper nouns**, and **subtitle condensation** (dropped fillers/stutters).
+
+---
+
+## 2. Recommendation & Ownership Boundaries
+
+**Recommendation:** Build a self-contained evaluation spike under `research/asr-benchmark/` with a single OpenAI-compatible HTTP transcription runner and a **Tier-1 Dual-Metric CER scorer** (`Surface CER` + `Reading CER` + S/I/D and error-triage slices).
+
+- **Why `research/asr-benchmark/` instead of `packages/core` or `packages/data`:** The first `val` run will surface Japanese normalization edge cases, remaining Gold reference quirks, and anime entity/proper-noun failure modes. Keeping `jiwer`, `fugashi`+`unidic-lite`, `jaconv`, and model runners inside `research/` avoids churning core package contracts while the scoring policy settles. Once stable, only the minimal scorer/exporter promotes to `packages/core` / `packages/data`.
+- **Single transport abstraction:** All four target models speak OpenAI-compatible `POST /v1/audio/transcriptions` (or OpenRouter `POST /api/v1/audio/transcriptions`), so one thin async HTTP client (`httpx`) with retry + per-segment resume cache covers every model in the bakeoff.
+
+---
+
+## 3. End-to-End Data Flow & Execution Topology
+
+```text
+DEV DuckLake (canonical_aligned_subtitles, split='val')
+  + Garage S3 Gold manifests (<canonical_id>.json)
+        │  [local workstation: read-only query + S3 GET]
+        ▼
+Segment Materializer (dataset.py)
+  • Calls packages/data build_asr_segments(cues, max_segment_s=..., pad_s=0.15)
+  • Downloads each Bronze episode audio once, slices with ffmpeg to 16 kHz mono FLAC/WAV
+  • Writes durable local val-manifest.jsonl + clip cache (reused across all models)
+        │
+        ├──► Local <gpu-host> (RTX 5090): CohereLabs/cohere-transcribe-2.0-vllm
+        │      POST /v1/audio/transcriptions (language=ja, verbatim mode)
+        │
+        └──► OpenRouter API (POST /api/v1/audio/transcriptions):
+               • Microsoft MAI-Transcribe-2.5
+               • Qwen3-ASR-1.7B (qwen/qwen3-asr-1.7b)
+               • Qwen-Audio-3.1-ASR Flash (verify exact slug at run time)
+        │
+        ▼
+Per-Model Predictions (predictions/<model_slug>.jsonl, append/resume-safe)
+        │  [local workstation: deterministic CPU scoring]
+        ▼
+Tier-1 Dual-Metric Scorer (metrics.py) + Triage Report (report.py)
+  • Surface CER (NFKC + lower + strip M/S/P + strip whitespace, micro S/I/D)
+  • Reading CER (fugashi + unidic-lite pron → katakana, OOV fallback jaconv.hira2kata)
+  • Slices: per-series macro CER, proper nouns (名詞-固有名詞), numerals, Latin/code-switch
+  • Top-50 worst segments dump for human inspection
+```
+
+### Where Each Unit Executes
+- **Local Mac / dev workstation:** DuckLake read-only query, S3 manifest + Bronze audio fetch, `ffmpeg` segment slicing, OpenRouter HTTP fan-out, and `jiwer`/`fugashi` scoring.
+- **Local GPU workstation (`<gpu-host>`, RTX 5090):** Hosts `vllm/vllm-openai:cohere-asr-v2` (`CohereLabs/cohere-transcribe-2.0-vllm`) for `$0` API cost. *(Optional: `Qwen/Qwen3-ASR-1.7B` can also run locally via vLLM if desired, though OpenRouter costs `< $0.80` for the full `val` set.)*
+- **OpenRouter cloud API:** Hosts MAI-Transcribe-2.5, Qwen3-ASR-1.7B, and Qwen-Audio-3.1-ASR Flash.
+
+---
+
+## 4. Durable Artifacts & Layout
+
+All run outputs live under gitignored `research/asr-benchmark/output/` (never written back to DuckLake):
+
+- `output/slices/<slice_id>/manifest.jsonl` — frozen segment list (`segment_id`, `canonical_id`, `series_id`, `source_ext`, `start_s`, `end_s`, `duration_s`, `ref_text`, `cue_indices`, `clip_relpath`).
+- `output/slices/<slice_id>/clips/<canonical_id>/<segment_id>.flac` — 16 kHz mono FLAC clips (compact, lossless, shared across all models so Bronze audio is sliced once).
+- `output/runs/<slice_id>/<model_slug>.jsonl` — append-only per-segment predictions (`segment_id`, `hyp_text`, `latency_s`, `usage`, `error`), enabling crash-safe resume and `$0` re-scoring when normalization rules change.
+- `output/reports/<slice_id>-summary.json` & `.md` — scorecard table + top-50 worst segments per model.
+
+---
+
+## 5. Bakeoff Lineup & Cost Estimate (`val` Split)
+
+Gold v1 `val` contains `124` episodes (`5` series, `32,727` clean cues, **`21.66 h`** of raw Gold cue speech). After `build_asr_segments` merges short gaps (`max_gap_s=2.0 s`, `pad_s=0.15 s`, `max_segment_s=28–30 s`), total audio sent to transcription endpoints is estimated at **`~26–28 h`** (`~97,200 s`, ~`1.25×` raw speech).
+
+### Stage A (15-Episode Smoke Slice, ~3.2 Padded Hours) vs. Stage B (Full `val`, ~27 Padded Hours)
+
+| Model | Host / Endpoint | Published Rate (Dec 2026) | 15-Ep Smoke (~3.2 h) | Full `val` (~27 h) | Notes |
+|---|---|---|---:|---:|---|
+| **Cohere Transcribe 2.0** (`2B`) | Local RTX 5090 (`vllm-openai:cohere-asr-v2`) | `$0` (self-hosted) | **`$0.00`** | **`$0.00`** | Use `verbatim` mode; note alignment-selection disclosure (§7) |
+| **Microsoft MAI-Transcribe-2.5** | OpenRouter (`POST /api/v1/audio/transcriptions`) | `$0.10 / audio hr` (`$0.00167/min`, promo) | **`~$0.32`** | **`~$2.70`** | Supports up to 10k custom keyword biases (Round 2 anime entity test!) |
+| **Qwen3-ASR-1.7B** | OpenRouter (`qwen/qwen3-asr-1.7b`) | `$0.000008 / sec` (`$0.0288/hr`) | **`~$0.09`** | **`~$0.78`** | Also open-weight on HF/vLLM (`$0` local option) |
+| **Qwen-Audio-3.1-ASR Flash** | OpenRouter (token-billed) | `~$0.15/M` in + `~$0.47/M` out | **`~$0.07`** | **`~$0.60`** | Assumes `~25` audio tok/s (`2.43M` in) + `~0.5M` out; verify exact OpenRouter slug/rates via `/api/v1/models` before full run |
+| **Total (all 4 models)** | — | — | **`~$0.48`** | **`~$4.08`** | Well under `$5` for the entire `val` bakeoff |
+
+*(Optional low-cost add-on if desired: `qwen/qwen3-asr-0.6b` at `$0.000003/s` adds `~$0.29` for full `val`.)*
+
+---
+
+## 6. Tier-1 Scoring Contract (MVP)
+
+To avoid over-engineering while preventing misleading CER numbers, Phase 1 implements only the **Tier-1 Dual-Metric Contract** (~60 lines of scoring code + ~12 golden unit tests):
+
+1. **`Surface CER` (Primary, leaderboard-comparable):**
+   - `unicodedata.normalize("NFKC", text)` → `.lower()` → strip Unicode `M`/`S`/`P` categories (preserves `ー`, `々`, digits, and small kana `っ`/`ゃ`) → strip all whitespace.
+   - Global micro-average `sum(S + D + I) / sum(N)` via `jiwer.process_characters`, reporting `S`, `I`, and `D` separately.
+   - **Explicitly avoids** Whisper `BasicTextNormalizer`'s blanket `(...)`/`[...]` deletion because Gold v1 already stripped non-speech tags at compile time.
+2. **`Reading CER` (Secondary, orthography-invariant):**
+   - Tokenize with `fugashi` + `unidic-lite`, emit UniDic `pron` (unifies particles `は→ワ`, `へ→エ` and long vowels `おう/おお→オー`), falling back to `jaconv.hira2kata(surface)` for OOV anime tokens while logging `oov_char_ratio`.
+   - Preserves `ッ`, small kana, and `ー` (`ビル` ≠ `ビール`, `きて` ≠ `きって`).
+3. **Zero-effort diagnostic slices:**
+   - Per-series macro CER (catches one outlier series skewing global micro CER).
+   - Proper-noun slice (`名詞-固有名詞` from `fugashi`), Numeral slice (`[\d一二三四五六七八九十百千万億]`), and Latin/code-switch slice (`[a-zA-Z]`).
+   - Empty-reference hallucination counter + Top-50 worst segments dump (`ref`, `hyp`, `surface_cer`, `reading_cer`, `canonical_id`).
+
+### Explicitly Deferred (Tier 2 / Non-MVP)
+- `kanjize` Arabic→Kanji pre-normalization (add only if the Numeral slice dominates `Reading CER`).
+- Compatibility adapters (`kotoba_whisper`, `reazon_parakeet` with `num2words`).
+- Anime character/entity keyword-biasing Round 2 (e.g., feeding AniList character names into MAI-Transcribe-2.5's 10k-term biasing API and Qwen-3.1's hotword interface).
+- Reference-lattice evaluation (Karita et al.), LLM-as-a-Judge, `pyopenjtalk`, and `SudachiPy 0.7`.
+
+---
+
+## 7. Methodological Caveats & Alternatives
+
+- **Subtitle reference fidelity:** Gold v1 references come from broadcast/streaming subtitles, which routinely omit fillers (`えーと`, `あの`) and condense stutters. High Insertion (`I`) with low Substitution (`S`) signals verbosity mismatch rather than acoustic failure; reporting `S / I / D` separately makes this visible.
+- **Cohere alignment-selection disclosure:** Because Cohere Transcribe 2.0 produced Gold v1's forced-alignment boundaries, its score on Gold v1 may reflect mild alignment-selection dependence. Pairing Cohere against three independent families (MAI-2.5, Qwen3-ASR, Qwen-3.1-ASR) immediately exposes whether Cohere's lead is genuine or border-induced.
+- **Why segment-level (`<=30 s`) first instead of full-episode long-form:** Segment-level clips isolate transcription accuracy from OP/ED music and long silences (which Gold v1 deliberately deferred), work identically across every short-form and long-form API, and let `build_asr_segments(max_segment_s=...)` vary cleanly per model if needed.
+
+---
+
+## 8. Measured Facts vs. Assumptions
+
+- **Measured corpus facts:** Gold v1 `val` has `124` episodes, `5` series, `32,727` clean cues, and `21.66 h` of raw Gold speech; `test` has `125` episodes, `6` series, and `23.21 h`.
+- **Assumptions to verify in Stage A (15-episode smoke, `~$0.48`):**
+  1. Exact padded segment ratio (`~1.25×` of raw Gold speech) once `build_asr_segments` runs on `val`.
+  2. Exact OpenRouter model slugs, multipart audio format limits (`flac` vs `wav`/`mp3`), and live billed rates (checked via OpenRouter `/api/v1/models` and actual `usage` fields returned on the 15-episode smoke run before launching the full 124-episode `val` pass).
+  3. Whether `max_segment_s=28 s` works cleanly across all four models without truncation.
+
+---
+
+## 9. Stage A Smoke Results (`val-smoke-15`, Measured)
+
+Executed on `15` stratified `val` episodes (`3` per series, `1,143` segments, `3.33` padded WAV hours, `$0.7725` total billed spend):
+
+| Model | Surface CER | Reading CER | Sub | Del | Ins | Exact Smoke Spend | Est. Full `val` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `microsoft/mai-transcribe-2.5` | `10.00%` | `4.54%` | `5.45%` | `2.92%` | `1.63%` | `$0.3452` | `~$2.80` |
+| `qwen/qwen-audio-3.1-asr-flash` | `11.27%` | `5.46%` | `6.24%` | `3.28%` | `1.75%` | `$0.0396` | `~$0.32` |
+| `cohere/transcribe-2` | `11.03%` | `5.67%` | `5.57%` | `4.01%` | `1.45%` | `$0.2979` | `~$2.40` |
+| `qwen/qwen3-asr-1.7b` | `16.02%` | `8.86%` | `9.59%` | `4.25%` | `2.18%` | `$0.0898` | `~$0.73` |
+
+- **180-segment error taxonomy (`3 × 60` stratified batches):** Rollout-affecting border/reference issues account for only `~1.7%` severe + `~2.7%` minor edge words; anime proper nouns are the #1 moderate error source (`37%` of Batch 2, `40%` of Batch 3 Surface→Reading gap), confirming both full-`val` readiness and Round 2 AniList character-name hotword biasing as the next high-value experiment.
+
