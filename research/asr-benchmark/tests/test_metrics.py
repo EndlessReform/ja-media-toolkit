@@ -62,3 +62,16 @@ def test_reading_unifies_orthographic_variants_and_particles() -> None:
     m1, _, _, _ = normalize_reading_ja("5万円")
     m2, _, _, _ = normalize_reading_ja("五万円")
     assert m1 == m2
+
+
+def test_reading_v2_g2p_and_final_glottal_stop_vectors() -> None:
+    # Word-final expressive glottal stop っ/ッ is neutralized while medial っ survives
+    assert normalize_reading_ja("あれ？ 相良君は？えっ？")[0] == normalize_reading_ja("あれ？相良くんは？え？")[0]
+    assert normalize_reading_ja("姫様の年には")[0] == normalize_reading_ja("姫さまの年には")[0]
+    assert normalize_reading_ja("あっ！")[0] == normalize_reading_ja("あ！")[0]
+    assert normalize_reading_ja("きって")[0] != normalize_reading_ja("きて")[0]
+
+    # Contextual OpenJTalk G2P fixes UniDic kun'yomi & proper-noun regressions
+    assert normalize_reading_ja("吉野さんが じかに手を差し入れて")[0] == normalize_reading_ja("吉野さんが直に手を差し入れて")[0]
+    assert normalize_reading_ja("一昨日来やがれ")[0] == normalize_reading_ja("おととい来やがれ")[0]
+    assert normalize_reading_ja("大神人見殿はなぜ")[0] == normalize_reading_ja("大神、瞳殿はなぜ")[0]

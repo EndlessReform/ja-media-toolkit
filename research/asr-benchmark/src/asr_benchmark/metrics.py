@@ -16,11 +16,13 @@ from fugashi import Tagger
 import jaconv
 import jiwer
 import kanjize
+import pyopenjtalk
 
 _NUMERAL_RE = re.compile(r"[\d一二三四五六七八九十百千万億]")
 _LATIN_RE = re.compile(r"[a-zA-Z]")
 _KANA_TILDE_RE = re.compile(r"(?<=[ぁ-んァ-ヶー])[～〜~]+")
 _ARABIC_INT_RE = re.compile(r"\d+")
+_FINAL_GLOTTAL_TSU_RE = re.compile(r"[っッ]+(?=$|[\s\u3000、。,.!?！？…・「」『』（）()《》【】\[\]\"'ー〜～~])")
 
 
 def _replace_arabic_with_kanji(match: re.Match[str]) -> str:
@@ -63,40 +65,45 @@ def _get_tagger() -> Tagger:
 
 
 def normalize_reading_ja(text: str) -> tuple[str, int, int, list[str]]:
-    """Secondary Reading CER normalizer using fugashi + unidic-lite ``pron``.
+    """Secondary Reading CER normalizer (reading_v2) using pyopenjtalk-plus contextual G2P.
 
     Returns ``(katakana_reading, oov_chars, total_chars, proper_noun_surfaces)``.
-    Unifies particles (は→ワ, へ→エ) and long vowels (おう/おお→オー) via UniDic's
-    pronunciation field while preserving gemination (ッ), small kana, and ー.
+    Strips only clause/word-final expressive glottal stops (っ/ッ before punctuation/space/EOS)
+    while preserving medial phonemic gemination (きって vs きて), small kana, and vowel length.
     """
 
     surface = normalize_surface_ja(text)
     if not surface:
         return "", 0, 0, []
 
-    surface_for_g2p = _ARABIC_INT_RE.sub(_replace_arabic_with_kanji, surface)
+    # 1. Strip ONLY word/clause-final expressive glottal stops (っ/ッ) before punctuation/space/EOS
+    pre = _KANA_TILDE_RE.sub("ー", text)
+    pre = _FINAL_GLOTTAL_TSU_RE.sub("", pre)
+    pre = unicodedata.normalize("NFKC", pre)
+    # Replace ASCII digits with kanji so OpenJTalk resolves counter euphony consistently
+    pre = _ARABIC_INT_RE.sub(_replace_arabic_with_kanji, pre)
 
-    out_parts: list[str] = []
+    # 2. Run contextual OpenJTalk G2P on full utterance (preserving prosodic/punctuation boundaries)
+    g2p_kana = pyopenjtalk.g2p(pre, kana=True)
+    # Unify object particle ヲ -> オ and residual hiragana -> katakana, then strip M/S/P/C + whitespace
+    g2p_kana = jaconv.hira2kata(g2p_kana).replace("ヲ", "オ")
+    reading = normalize_surface_ja(g2p_kana)
+
+    # 3. Lightweight proper-noun & OOV diagnostics via UniDic (unchanged contract)
     oov_chars = 0
-    total_chars = 0
+    total_chars = len(surface)
     proper_nouns: list[str] = []
-
-    for tok in _get_tagger()(surface_for_g2p):
+    for tok in _get_tagger()(surface):
         surf = str(tok.surface)
         if not surf:
             continue
-        total_chars += len(surf)
         feat = tok.feature
         if getattr(feat, "pos1", None) == "名詞" and getattr(feat, "pos2", None) == "固有名詞":
             proper_nouns.append(surf)
         pron = getattr(feat, "pron", None)
-        if pron and pron != "*":
-            out_parts.append(str(pron))
-        else:
+        if not pron or pron == "*":
             oov_chars += len(surf)
-            out_parts.append(jaconv.hira2kata(surf))
 
-    reading = normalize_surface_ja("".join(out_parts))
     return reading, oov_chars, total_chars, proper_nouns
 
 

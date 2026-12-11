@@ -12,6 +12,7 @@ dependencies = [
     "jaconv>=0.5.0",
     "jiwer>=4.0.0",
     "kanjize>=1.6.1",
+    "pyopenjtalk-plus>=0.4.1.post10",
     "python-dotenv>=1.2.4",
     "unidic-lite>=1.0.8",
 ]
