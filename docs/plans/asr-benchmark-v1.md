@@ -212,14 +212,18 @@ Docker Container: cohere-transcribe-2-vllm (image: vllm/vllm-openai:cohere-asr-v
   - Local `cohere-transcribe-2.0-vllm` `hotwords` is a confirmed no-op (byte-for-byte identical output).
   - `qwen-3.1-flash` rejects `keyterms` (`HTTP 400`) and `prompt` is a wash (`10.63% / 4.79%` → `10.60% / 4.86%`).
   - **`microsoft/mai-transcribe-2.5` `keyterms`** (with `fugashi` surname/given-name expansion in `series_context.py`) dropped Surface CER to **`9.27%` (`W3 raw + keyterms`)** and **`9.16%` Surf / `4.14%` Read (`3.54%` Excl-`9513`) on `W3 demucs + keyterms`** at `$0` extra API cost (`$0.3460` = `~$0.29–$0.50/cour`).
-- **Cohere-2 Confidence-Routing Spike (`transformers` `output_scores=True` + `return_alignment_logits=True`):**
-  - Zero-parameter decoder `mean_entropy` achieves **`0.801` AUROC (`W0`, `0.802` Excl-`9513`)** and **`0.855` AUROC (`W3`, `0.812` Excl-`9513`)** for predicting `Read CER >= 10%`.
-  - On `W0`, escalating `10%` / `20%` / `30%` of audio duration by `mean_entropy` captures **`41%` / `57%` / `71%`** of the Cohere→MAI Reading CER gap (`5.64% → 5.11% / 4.90% / 4.72%`).
-  - Stock-vLLM `Raw-vs-Demucs CER` alone hits **`0.831` AUROC** on `W3` without modifying vLLM.
-  - **Open gaps from the spike (to address before patching vLLM or training a router):**
-    1. *Per-cue localization:* Features were aggregated per segment (`9 s` / `60 s`), not aligned per cue/sentence via `processor.align_word_timestamps`.
-    2. *True CTC-vs-Decoder alignment score:* Only clip-wide CTC entropy/non-blank averages were extracted, not forced-alignment CTC loss of the decoded tokens or localized boundary-peak vs. decoder-word deletion counts.
-    3. *Train/eval decode parity & external triggers:* Extractor ran greedy `transformers` (no `freq=0.3`), and zero-cost AniList phonetic-near-miss / UniDic OOV triggers were not yet combined with `mean_entropy`.
+- **Cohere-2 Confidence-Routing Spike (`transformers` `output_scores=True` + `return_alignment_logits=True` + `FrequencyPenaltyLogitsProcessor(0.3)`):**
+  - **Per-token localization (`tokens_freq03.jsonl`, `~4.8 MB` for `1,143` segments, `~41k` tokens):**
+    - Token-level AUROC for flagging exact wrong tokens: **`0.788`** (`token_entropy`), `0.785` (`-token_logprob`), `0.783` (`1 - margin`).
+  - **All three heads of `CohereAsrV2` carry genuine, orthogonal error signal (matched `freq=0.3`, `Read CER >= 10%`):**
+    - Decoder LM head (`mean_ent`): **`0.802` AUROC** (`W0`, `0.799` Excl-`9513`), **`0.842`** (`W3`, `0.814` Excl-`9513`).
+    - Layer-8 CTC head (`ctc_nll_per_word` via `F.ctc_loss`): **`0.742` AUROC** (`W0`, **`0.758` Excl-`9513`**).
+    - Layer-24 Word-Boundary head (`unexplained_gap_s` — 100 ms bins where boundary head fires `> 0.12` with 0 aligned words): **`0.722` AUROC** (`W0`, `0.708` Excl-`9513`), **`0.807`** (`W3`, `0.746` Excl-`9513`).
+    - **Combined 3-head LOSO router (`mean_ent + ctc_nll_per_word + unexplained_gap_s`)** on silence-bounded `W0` segments: **`0.851` AUROC** (`+0.049` over `mean_ent` alone!), capturing **`52%` / `62%` / `68%` / `77%`** of the Cohere→MAI Reading CER gap (`5.62% → 4.96% / 4.83% / 4.75% / 4.64%`) at **`10%` / `15%` / `20%` / `30%`** audio budget (`~$0.03–$0.08/cour`).
+  - **Live end-to-end splice finding (`W3` mid-stream `0.35 s` cuts vs. `W0` natural silence boundaries):**
+    - Slicing `4.88 s` sub-clips mid-stream inside `60 s` `W3` blocks (`367 / 2,424` spans, `15%` audio, `$0.0564` live spend) yielded only `-0.34 pp` Surf / `-0.14 pp` Read (`10.81% / 5.16% → 10.47% / 5.02%`) because cutting on tight `0.35 s` pauses introduces splice-boundary artifacts.
+    - **Architectural takeaway:** Escalation units should be **natural silence-bounded VAD segments (`>= 1.5–2.0 s` pauses, `~5–15 s` spans)** — not mid-dialogue `0.35 s` slices — so `MAI-2.5` re-transcribes clean, self-contained turns with zero boundary duplication or clipping.
+
 
 
 
