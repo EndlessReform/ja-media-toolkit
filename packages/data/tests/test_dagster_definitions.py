@@ -32,6 +32,7 @@ EXPECTED_ASSETS = {
     "subtitle_language_results",
     "forced_alignment_episodes",
     "forced_alignment_cues",
+    "episode_structural_segments",
     "canonical_aligned_subtitles",
 }
 

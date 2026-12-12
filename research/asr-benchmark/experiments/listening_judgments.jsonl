@@ -1,0 +1,59 @@
+{"id": 0, "segment_id": "canonical-36b821e812ece76b09bfe07a4c603842:seg_0055", "misleading": "2", "note": "殿 parsed as との"}
+{"id": 1, "segment_id": "canonical-25f4b28acb266dea5fb94610e836634b:seg_0028", "misleading": "123", "note": "葉風 and 哲馬"}
+{"id": 2, "segment_id": "canonical-1d26f4b6cba7501207cc226679eb52b6:seg_0072", "misleading": "123", "note": "各機に告ぐ becomes 活気に次ぐ"}
+{"id": 3, "segment_id": "canonical-e483762edbc68189a85ab6b1f84b452d:seg_0045", "misleading": "123", "note": "中 becomes なんか"}
+{"id": 4, "segment_id": "canonical-2aeafd02c66449f2088ee3ec7ab3996f:seg_0054", "misleading": "?", "note": "name reading unclear"}
+{"id": 5, "segment_id": "canonical-66dd183d83e919abb3aa7a33c881af9a:seg_0005", "misleading": "2", "note": "song 君と僕 becomes 君砂漠"}
+{"id": 6, "segment_id": "canonical-36b821e812ece76b09bfe07a4c603842:seg_0035", "misleading": "123", "note": "葉風 becomes 博士"}
+{"id": 7, "segment_id": "canonical-c5b983af5d0c2c94847923877627a8ce:seg_0007", "misleading": "-", "note": "equivalent"}
+{"id": 8, "segment_id": "canonical-1d26f4b6cba7501207cc226679eb52b6:seg_0073", "misleading": "23", "note": "missing 父さん"}
+{"id": 9, "segment_id": "canonical-36b821e812ece76b09bfe07a4c603842:seg_0046", "misleading": "123", "note": "葉風 becomes 博士"}
+{"id": 10, "segment_id": "canonical-e483762edbc68189a85ab6b1f84b452d:seg_0054", "misleading": "23", "note": "C.C. becomes 手術 or fragment"}
+{"id": 11, "segment_id": "canonical-1d26f4b6cba7501207cc226679eb52b6:seg_0003", "misleading": "?", "note": "elongated ending or reply"}
+{"id": 12, "segment_id": "canonical-25f4b28acb266dea5fb94610e836634b:seg_0049", "misleading": "123", "note": "哲馬 and background chanting"}
+{"id": 13, "segment_id": "canonical-519fd08789ac6296b87d0d02513a4cd2:seg_0042", "misleading": "?", "note": "clipped opening"}
+{"id": 14, "segment_id": "canonical-1d26f4b6cba7501207cc226679eb52b6:seg_0019", "misleading": "-", "note": "reaction only"}
+{"id": 15, "segment_id": "canonical-7407ebe9622f5f520fa4201401a19898:seg_0055", "misleading": "123", "note": "星刻 spelling"}
+{"id": 16, "segment_id": "canonical-dc7d2347a8a34e184eef7b667825f81b:seg_0062", "misleading": "1", "note": "ベル坊 becomes メルボ"}
+{"id": 17, "segment_id": "canonical-dc7d2347a8a34e184eef7b667825f81b:seg_0032", "misleading": "-", "note": "phonetic name"}
+{"id": 18, "segment_id": "canonical-2aeafd02c66449f2088ee3ec7ab3996f:seg_0027", "misleading": "13", "note": "missed 男だね or wrong おぼこ"}
+{"id": 19, "segment_id": "canonical-e767355490e1533317d24829a9394d12:seg_0010", "misleading": "3", "note": "回答 becomes 対等"}
+{"id": 20, "segment_id": "canonical-6bcdfaa672290b6711238bb0e150932e:seg_0059", "misleading": "123", "note": "男鹿 spelling"}
+{"id": 21, "segment_id": "canonical-2aeafd02c66449f2088ee3ec7ab3996f:seg_0020", "misleading": "-", "note": "missing reference phrase inaudible"}
+{"id": 22, "segment_id": "canonical-c5b983af5d0c2c94847923877627a8ce:seg_0065", "misleading": "2", "note": "missing できます"}
+{"id": 23, "segment_id": "canonical-519fd08789ac6296b87d0d02513a4cd2:seg_0019", "misleading": "-", "note": "船 fits spoken ふね"}
+{"id": 24, "segment_id": "canonical-6bcdfaa672290b6711238bb0e150932e:seg_0066", "misleading": "13", "note": "放って or ステゴ"}
+{"id": 25, "segment_id": "canonical-36b821e812ece76b09bfe07a4c603842:seg_0067", "misleading": "?", "note": "clipped 舞う"}
+{"id": 26, "segment_id": "canonical-7407ebe9622f5f520fa4201401a19898:seg_0013", "misleading": "123", "note": "formation name 陣 missing or 銃"}
+{"id": 27, "segment_id": "canonical-7407ebe9622f5f520fa4201401a19898:seg_0067", "misleading": "123", "note": "租界 becomes 総会"}
+{"id": 28, "segment_id": "canonical-e483762edbc68189a85ab6b1f84b452d:seg_0032", "misleading": "123", "note": "ナナリー garbled or 七人"}
+{"id": 29, "segment_id": "canonical-6bcdfaa672290b6711238bb0e150932e:seg_0067", "misleading": "12", "note": "missing はなせ"}
+{"id": 30, "segment_id": "canonical-1d26f4b6cba7501207cc226679eb52b6:seg_0023", "misleading": "13", "note": "習志野 misparsed"}
+{"id": 31, "segment_id": "canonical-e767355490e1533317d24829a9394d12:seg_0045", "misleading": "-", "note": "vowel length"}
+{"id": 32, "segment_id": "canonical-e767355490e1533317d24829a9394d12:seg_0046", "misleading": "?", "note": "clipped name"}
+{"id": 33, "segment_id": "canonical-6bcdfaa672290b6711238bb0e150932e:seg_0009", "misleading": "?", "note": "ambiguous reaction at boundary"}
+{"id": 34, "segment_id": "canonical-e483762edbc68189a85ab6b1f84b452d:seg_0009", "misleading": "123", "note": "よかろう wrong ending"}
+{"id": 35, "segment_id": "canonical-2aeafd02c66449f2088ee3ec7ab3996f:seg_0057", "misleading": "3", "note": "佐奈 becomes 佐川"}
+{"id": 36, "segment_id": "canonical-6bcdfaa672290b6711238bb0e150932e:seg_0018", "misleading": "?", "note": "vocalization"}
+{"id": 37, "segment_id": "canonical-c5b983af5d0c2c94847923877627a8ce:seg_0084", "misleading": "?", "note": "song fragment"}
+{"id": 38, "segment_id": "canonical-c5b983af5d0c2c94847923877627a8ce:seg_0060", "misleading": "123", "note": "missing 大神 or background call"}
+{"id": 39, "segment_id": "canonical-56cb41d391cea6e251d54305fbec1426:seg_0042", "misleading": "-", "note": "conversational spelling"}
+{"id": 40, "segment_id": "canonical-dc7d2347a8a34e184eef7b667825f81b:seg_0044", "misleading": "13", "note": "男鹿 becomes 小川"}
+{"id": 41, "segment_id": "canonical-c5b983af5d0c2c94847923877627a8ce:seg_0072", "misleading": "123", "note": "人見 becomes 瞳"}
+{"id": 42, "segment_id": "canonical-dc7d2347a8a34e184eef7b667825f81b:seg_0039", "misleading": "-", "note": "小声 is caption metadata"}
+{"id": 43, "segment_id": "canonical-56cb41d391cea6e251d54305fbec1426:seg_0012", "misleading": "12", "note": "再戦 becomes 再選"}
+{"id": 44, "segment_id": "canonical-1d26f4b6cba7501207cc226679eb52b6:seg_0030", "misleading": "12", "note": "隊長 becomes 大将"}
+{"id": 45, "segment_id": "canonical-7407ebe9622f5f520fa4201401a19898:seg_0070", "misleading": "23", "note": "租界 becomes 疎開"}
+{"id": 46, "segment_id": "canonical-e767355490e1533317d24829a9394d12:seg_0002", "misleading": "-", "note": "equivalent"}
+{"id": 47, "segment_id": "canonical-e483762edbc68189a85ab6b1f84b452d:seg_0003", "misleading": "?", "note": "song cut off"}
+{"id": 48, "segment_id": "canonical-6bcdfaa672290b6711238bb0e150932e:seg_0045", "misleading": "-", "note": "equivalent"}
+{"id": 49, "segment_id": "canonical-dc7d2347a8a34e184eef7b667825f81b:seg_0074", "misleading": "2", "note": "その子の becomes その子も"}
+{"id": 50, "segment_id": "canonical-2aeafd02c66449f2088ee3ec7ab3996f:seg_0019", "misleading": "-", "note": "repeated name compressed"}
+{"id": 51, "segment_id": "canonical-e483762edbc68189a85ab6b1f84b452d:seg_0053", "misleading": "-", "note": "equivalent"}
+{"id": 52, "segment_id": "canonical-e767355490e1533317d24829a9394d12:seg_0001", "misleading": "12", "note": "omitted or wrong opening and quantity"}
+{"id": 53, "segment_id": "canonical-c5b983af5d0c2c94847923877627a8ce:seg_0073", "misleading": "123", "note": "lost 5番"}
+{"id": 54, "segment_id": "canonical-2aeafd02c66449f2088ee3ec7ab3996f:seg_0009", "misleading": "-", "note": "omitted attention marker"}
+{"id": 55, "segment_id": "canonical-1d26f4b6cba7501207cc226679eb52b6:seg_0040", "misleading": "123", "note": "かなめ becomes 要"}
+{"id": 56, "segment_id": "canonical-2aeafd02c66449f2088ee3ec7ab3996f:seg_0030", "misleading": "-", "note": "reactions and masked end"}
+{"id": 57, "segment_id": "canonical-e483762edbc68189a85ab6b1f84b452d:seg_0029", "misleading": "123", "note": "敵 missing or 適"}
+{"id": 58, "segment_id": "canonical-66dd183d83e919abb3aa7a33c881af9a:seg_0027", "misleading": "3", "note": "ニーナ becomes ねえな"}

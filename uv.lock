@@ -1103,6 +1103,7 @@ dependencies = [
     { name = "duckdb" },
     { name = "fastapi" },
     { name = "ja-media-core" },
+    { name = "ja-media-media" },
     { name = "jinja2" },
     { name = "kombu" },
     { name = "openai" },
@@ -1131,6 +1132,7 @@ requires-dist = [
     { name = "duckdb", specifier = ">=1.5.4" },
     { name = "fastapi", specifier = ">=0.136,<1" },
     { name = "ja-media-core", editable = "packages/core" },
+    { name = "ja-media-media", editable = "packages/media" },
     { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "kombu", specifier = ">=5.6,<6" },
     { name = "openai", specifier = "==2.45.0" },
@@ -1194,6 +1196,7 @@ version = "0.1.0"
 source = { editable = "packages/media" }
 dependencies = [
     { name = "ja-media-core" },
+    { name = "numpy" },
 ]
 
 [package.optional-dependencies]
@@ -1205,6 +1208,7 @@ playback = [
 [package.metadata]
 requires-dist = [
     { name = "ja-media-core", editable = "packages/core" },
+    { name = "numpy", specifier = ">=2.4.4" },
     { name = "numpy", marker = "extra == 'playback'", specifier = ">=2.4.4" },
     { name = "sounddevice", marker = "extra == 'playback'", specifier = ">=0.5.5" },
 ]

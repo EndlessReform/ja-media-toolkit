@@ -7,36 +7,12 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from ja_media_core.ass_filter import filter_ass_dialogue_styles
 from ja_media_core.http import ServiceHttpError
 from ja_media_core.kitsunekko import KitsunekkoSubtitlesClient
-from ja_media_core.subtitle_cleaning import (
-    check_subtitle_span,
-    clean_subtitle_text,
-    deduplicate_overlapping_cues,
-)
-from ja_media_core.subtitle_lid import SubtitleLanguage, analyze_subtitle_language
-from ja_media_core.transcripts import (
-    SubtitleCue,
-    decode_subtitle_bytes,
-    parse_subtitle,
-)
+from ja_media_core.subtitle_preparation import PreparedCue, prepare_subtitle_track
 
 
 _EXT_PRIORITY = {"srt": 0, "ass": 1, "ssa": 2}
-
-
-@dataclass(frozen=True)
-class PreparedCue:
-    """One cleaned alignment cue paired with its display text and source bounds."""
-
-    cue_index: int
-    source_index: int
-    source_start_s: float
-    source_end_s: float
-    display_text: str
-    alignment_text: str
-    flags: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -120,68 +96,23 @@ def prepare_subtitle_bytes(
 ) -> tuple[PreparedSubtitleCandidate | None, str]:
     """Run Gate 0 parsing/cleaning and Gate 1 LID/span checks on one raw subtitle."""
 
-    ext = Path(filename).suffix.lower().lstrip(".")
-    text = decode_subtitle_bytes(raw_bytes)
-    try:
-        parsed = parse_subtitle(
-            text, codec=ext, source_path=filename, strict_timing=False
-        )
-    except ValueError:
-        return None, "parse_error"
-
-    dropped_style_cues = 0
-    working: tuple[SubtitleCue, ...] = tuple(parsed)
-    if ext in {"ass", "ssa"}:
-        filtered = filter_ass_dialogue_styles(parsed)
-        dropped_style_cues = filtered.dropped_cue_count
-        working = filtered.cues
-
-    working = deduplicate_overlapping_cues(working)
-    lid = analyze_subtitle_language(working)
-    if lid.language is not SubtitleLanguage.JAPANESE:
-        return None, f"lid_{lid.language.value}"
-
-    span_ratio: float | None = None
-    if audio_duration_s is not None and audio_duration_s > 0:
-        span = check_subtitle_span(working, audio_duration_s)
-        span_ratio = round(span.ratio, 4)
-        if not span.ok:
-            return None, span.reason
-
-    prepared_cues: list[PreparedCue] = []
-    for cue in working:
-        cleaned = clean_subtitle_text(cue.text)
-        align_text = cleaned.text.strip()
-        if not align_text:
-            continue
-        flags = list(cleaned.flags)
-        timing_issue = cue.metadata.get("timing_issue")
-        if isinstance(timing_issue, str):
-            flags.append(timing_issue)
-        prepared_cues.append(
-            PreparedCue(
-                cue_index=len(prepared_cues) + 1,
-                source_index=cue.index,
-                source_start_s=cue.start_s,
-                source_end_s=cue.end_s,
-                display_text=cue.text,
-                alignment_text=align_text,
-                flags=tuple(flags),
-            )
-        )
-
-    if len(prepared_cues) < 5:
-        return None, "insufficient_cleaned_cues"
+    track, reason = prepare_subtitle_track(
+        raw_bytes,
+        filename=filename,
+        audio_duration_s=audio_duration_s,
+    )
+    if track is None:
+        return None, reason
 
     return (
         PreparedSubtitleCandidate(
             subtitle_id=subtitle_id,
             subtitle_sha256=hashlib.sha256(raw_bytes).hexdigest(),
-            source_ext=ext,
+            source_ext=track.source_ext,
             candidate_rank=candidate_rank,
-            cues=tuple(prepared_cues),
-            dropped_style_cues=dropped_style_cues,
-            span_ratio=span_ratio,
+            cues=track.cues,
+            dropped_style_cues=track.dropped_style_cues,
+            span_ratio=track.span_ratio,
         ),
         "ok",
     )

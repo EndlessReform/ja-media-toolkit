@@ -1,0 +1,34 @@
+services:
+  cohere-transcribe-2-vllm:
+    image: vllm/vllm-openai:cohere-asr-v2
+    container_name: cohere-transcribe-2-vllm
+    ipc: host
+    ports:
+      - "0.0.0.0:8012:8000"
+    volumes:
+      - "${HOME}/.cache/huggingface:/root/.cache/huggingface"
+    environment:
+      VLLM_USE_V2_MODEL_RUNNER: "1"
+      VLLM_MAX_AUDIO_PREPROCESS_WORKERS: "3"
+      VLLM_MAX_AUDIO_DECODE_DURATION_S: "4000"
+      VLLM_MAX_AUDIO_CLIP_FILESIZE_MB: "700"
+      VLLM_MAX_AUDIO_DECODE_BYTES: "536870912"
+    command:
+      - "CohereLabs/cohere-transcribe-2.0-vllm"
+      - "--served-model-name"
+      - "cohere-transcribe-2"
+      - "--trust-remote-code"
+      - "--max-num-seqs"
+      - "256"
+      - "--max-num-batched-tokens"
+      - "16384"
+      - "--gpu-memory-utilization"
+      - "${COHERE_VLLM_GPU_MEM_UTIL:-0.75}"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped

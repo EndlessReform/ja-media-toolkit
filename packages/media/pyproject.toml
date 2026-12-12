@@ -5,6 +5,7 @@ description = "Filesystem/media utilities: renaming, probing, chunks"
 requires-python = ">=3.13"
 dependencies = [
     "ja-media-core",
+    "numpy>=2.4.4",
 ]
 
 [project.optional-dependencies]

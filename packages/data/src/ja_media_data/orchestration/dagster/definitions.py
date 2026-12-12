@@ -17,6 +17,9 @@ from ja_media_data.orchestration.dagster.forced_alignment_asset import forced_al
 from ja_media_data.orchestration.dagster.gold_subtitles_asset import (
     canonical_aligned_subtitles,
 )
+from ja_media_data.orchestration.dagster.structural_segments_asset import (
+    episode_structural_segments,
+)
 from ja_media_data.orchestration.dagster.audio_eligibility_asset import (
     capture_audio_eligibility,
 )
@@ -36,6 +39,7 @@ ASSETS = (
     canonical_inputs,
     subtitle_lid,
     forced_alignments,
+    episode_structural_segments,
     canonical_aligned_subtitles,
 )
 
@@ -93,6 +97,16 @@ gold_subtitles_from_alignments = dg.define_asset_job(
     },
 )
 
+structural_segments_from_canonical = dg.define_asset_job(
+    name="structural_segments_from_canonical",
+    selection=dg.AssetSelection.assets("episode_structural_segments"),
+    executor_def=dg.in_process_executor,
+    tags={
+        "ja_media/campaign": "structural-segments",
+        "ja_media/from": "canonical_episode_inputs",
+    },
+)
+
 
 def build_definitions(
     *,
@@ -109,6 +123,7 @@ def build_definitions(
             canonicalization_from_acceptance,
             subtitle_lid_from_canonical,
             forced_alignments_from_canonical,
+            structural_segments_from_canonical,
             gold_subtitles_from_alignments,
             resolution_canary_job,
         ),
