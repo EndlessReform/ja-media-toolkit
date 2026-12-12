@@ -23,7 +23,7 @@ RUN --mount=type=cache,id=ja-media-data-uv,target=/root/.cache/uv \
 FROM python:3.13-slim
 
 RUN apt-get update \
-    && apt-get install --no-install-recommends --yes curl \
+    && apt-get install --no-install-recommends --yes curl ffmpeg libchromaprint-tools \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/ja-media
